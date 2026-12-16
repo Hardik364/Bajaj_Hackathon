@@ -3,6 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import axios from 'axios';
 import { User, Save, Edit2, TrendingUp, Activity, Target } from 'lucide-react';
 
+import { API_BASE_URL } from '../api/config';
 function Profile() {
   const { currentUser } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
@@ -25,6 +26,7 @@ function Profile() {
 
   useEffect(() => {
     fetchProfile();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser]);
 
   const fetchProfile = async () => {
@@ -33,10 +35,10 @@ function Profile() {
       
       // Fetch both profile and exercise stats
       const [profileResponse, exerciseResponse] = await Promise.all([
-        axios.get('http://localhost:5001/routes/auth/profile', {
+        axios.get(`${API_BASE_URL}/routes/auth/profile`, {
           headers: { Authorization: `Bearer ${token}` }
         }),
-        axios.get('http://localhost:5001/routes/exercise/history', {
+        axios.get(`${API_BASE_URL}/routes/exercise/history`, {
           headers: { Authorization: `Bearer ${token}` }
         })
       ]);
@@ -71,7 +73,7 @@ function Profile() {
     e.preventDefault();
     try {
       const token = await currentUser.getIdToken();
-      await axios.put('http://localhost:5001/routes/auth/profile', 
+      await axios.put(`${API_BASE_URL}/routes/auth/profile`, 
         {
           username: profile.username,
           email: profile.email,

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 
+import { API_BASE_URL } from '../api/config';
 function ExerciseHistory() {
   const [exercises, setExercises] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -11,7 +12,7 @@ function ExerciseHistory() {
     const fetchExerciseHistory = async () => {
       try {
         const token = await currentUser.getIdToken();
-        const response = await axios.get('http://localhost:5001/challenges/exercise-history', {
+        const response = await axios.get(`${API_BASE_URL}/challenges/exercise-history`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         setExercises(response.data);

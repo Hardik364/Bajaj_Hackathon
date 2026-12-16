@@ -1,11 +1,12 @@
 import React, { useRef, useEffect, useState } from 'react';
 import * as tf from '@tensorflow/tfjs';
 import * as poseDetection from '@tensorflow-models/pose-detection';
-import { X, Activity, Lightbulb, ChevronLeft, Trophy, Play, RefreshCw } from 'lucide-react';
-import { useLocation, Navigate, useNavigate } from 'react-router-dom';
+import { X, Activity, ChevronLeft, Trophy, Play, RefreshCw } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 
+import { API_BASE_URL } from '../api/config';
 const EXERCISE_TYPES = [
   {
     id: 'pushup',
@@ -139,6 +140,7 @@ function ExerciseDetection() {
 
     return () => {
       if (videoRef.current?.srcObject) {
+        // eslint-disable-next-line react-hooks/exhaustive-deps
         const tracks = videoRef.current.srcObject.getTracks();
         tracks.forEach(track => track.stop());
       }
@@ -251,6 +253,7 @@ function ExerciseDetection() {
         cancelAnimationFrame(detectionRef.current);
       }
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detector, isExerciseStarted, lastPoseState, currentExercise, stateConfidence]);
 
   // Modify the pose detection effect to check for completion
@@ -259,6 +262,7 @@ function ExerciseDetection() {
       // Only record and show completion for challenges
       recordExercise();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exerciseStats.count, targetReps, challengeCompleted, challengeId]);
 
   // Improved angle calculation with confidence threshold
@@ -294,6 +298,7 @@ function ExerciseDetection() {
   const calculateExerciseAngles = (pose, exercise) => {
     const angles = {};
     
+    // eslint-disable-next-line default-case
     switch (exercise.id) {
       case 'pushup':
         const leftShoulder = pose.keypoints.find(kp => kp.name === 'left_shoulder');
@@ -352,6 +357,7 @@ function ExerciseDetection() {
     let feedback = '';
     let accuracy = 100;
   
+    // eslint-disable-next-line default-case
     switch (exercise.id) {
       case 'pushup':
         const elbowAngle = angles.leftElbow || angles.rightElbow;
@@ -473,6 +479,7 @@ function ExerciseDetection() {
     ctx.lineWidth = 2;
 
     // Draw exercise-specific guidelines
+    // eslint-disable-next-line default-case
     switch (exercise.id) {
       case 'pushup':
         // Draw back alignment line
@@ -569,6 +576,7 @@ function ExerciseDetection() {
   };
 
   // Add this component for the exercise info overlay
+  // eslint-disable-next-line no-unused-vars
   const ExerciseInfoOverlay = ({ exercise, stats, onEnd }) => {
     return (
       <div className="absolute top-4 left-4 bg-white/90 p-4 rounded-lg shadow-lg max-w-xs">
@@ -648,6 +656,7 @@ function ExerciseDetection() {
   };
 
   // Add function to mark challenge as completed
+  // eslint-disable-next-line no-unused-vars
   const markChallengeCompleted = async () => {
     try {
       const token = await currentUser.getIdToken();
@@ -655,7 +664,7 @@ function ExerciseDetection() {
       const pointsEarned = exerciseConfig ? exerciseConfig.points : 0;
 
       await axios.put(
-        `http://localhost:5001/challenges/${challengeId}/complete`,
+        `${API_BASE_URL}/challenges/${challengeId}/complete`,
         {
           completedReps: exerciseStats.count,
           accuracy: exerciseStats.accuracy,
@@ -784,7 +793,7 @@ function ExerciseDetection() {
       
       // Always record the exercise
       await axios.post(
-        'http://localhost:5001/routes/exercise/complete',
+        `${API_BASE_URL}/routes/exercise/complete`,
         {
           exerciseType,
           reps: exerciseStats.count,
@@ -799,7 +808,7 @@ function ExerciseDetection() {
       // Only complete challenge and show overlay if this is part of a challenge
       if (challengeId) {
         await axios.put(
-          `http://localhost:5001/challenges/${challengeId}/complete`,
+          `${API_BASE_URL}/challenges/${challengeId}/complete`,
           {
             completedReps: exerciseStats.count,
             accuracy: exerciseStats.accuracy,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Camera, ChartBar, Users, CheckCircle } from 'lucide-react';
+import { Activity, Camera, ChartBar, CheckCircle } from 'lucide-react';
 
 const LandingPage = () => {
   return (

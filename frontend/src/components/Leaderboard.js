@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 
+import { API_BASE_URL } from '../api/config';
 function Leaderboard() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const { currentUser } = useAuth();
 
+  // eslint-disable-next-line no-unused-vars
   const isCurrentUser = (entry) => {
     return currentUser?.uid === entry.userId;
   };
@@ -16,7 +18,7 @@ function Leaderboard() {
     const fetchLeaderboard = async () => {
       try {
         const token = await currentUser.getIdToken();
-        const response = await axios.get('http://localhost:5001/routes/leaderboard', {
+        const response = await axios.get(`${API_BASE_URL}/routes/leaderboard`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         

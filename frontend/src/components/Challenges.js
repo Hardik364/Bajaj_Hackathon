@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { Trophy, Target, Users, Calendar, ChevronRight, Plus, Dumbbell, X } from 'lucide-react';
 
+import { API_BASE_URL } from '../api/config';
 function Challenges() {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
@@ -24,7 +25,7 @@ function Challenges() {
       const token = await currentUser.getIdToken();
       console.log('Got token for fetch:', token);
       
-      const response = await axios.get('http://localhost:5001/challenges', {
+      const response = await axios.get(`${API_BASE_URL}/challenges`, {
         headers: { 
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -41,6 +42,7 @@ function Challenges() {
 
   useEffect(() => {
     fetchChallenges();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCreateChallenge = async (e) => {
@@ -50,7 +52,7 @@ function Challenges() {
       const token = await currentUser.getIdToken();
       console.log('Got token:', token);
       
-      const response = await axios.post('http://localhost:5001/challenges', newChallenge, {
+      const response = await axios.post(`${API_BASE_URL}/challenges`, newChallenge, {
         headers: { 
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -68,7 +70,7 @@ function Challenges() {
 
   const handleJoinChallenge = async (challengeId) => {
     try {
-      await axios.post(`http://localhost:5001/challenges/${challengeId}/join`, {}, {
+      await axios.post(`${API_BASE_URL}/challenges/${challengeId}/join`, {}, {
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}` }
       });
       fetchChallenges();
@@ -260,6 +262,7 @@ function Challenges() {
                   <span className="text-sm font-medium text-black dark:text-white">Progress</span>
                   {challenge.participants.map(participant => {
                     if (participant.userId === currentUser.uid) {
+                      // eslint-disable-next-line no-unused-vars
                       const progress = (participant.completedReps / challenge.targetReps) * 100;
                       return (
                         <span key={participant.userId} className="text-sm text-black dark:text-white">

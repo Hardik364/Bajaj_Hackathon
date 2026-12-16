@@ -4,10 +4,11 @@ import { auth } from '../firebase';
 import { signOut } from 'firebase/auth';
 import Leaderboard from './Leaderboard';
 import axios from 'axios';
-import { Activity, Award, TrendingUp, Users, Target } from 'lucide-react';
+import { Activity, Award, TrendingUp, Target } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import ExerciseHistory from './ExerciseHistory';
 
+import { API_BASE_URL } from '../api/config';
 function Dashboard() {
   const { currentUser } = useAuth();
   const [userStats, setUserStats] = useState({
@@ -28,10 +29,10 @@ function Dashboard() {
         
         // Fetch both challenge and regular exercise records
         const [exerciseResponse, challengeResponse] = await Promise.all([
-          axios.get('http://localhost:5001/routes/exercise/history', {
+          axios.get(`${API_BASE_URL}/routes/exercise/history`, {
             headers: { Authorization: `Bearer ${token}` }
           }),
-          axios.get('http://localhost:5001/challenges/exercise-history', {
+          axios.get(`${API_BASE_URL}/challenges/exercise-history`, {
             headers: { Authorization: `Bearer ${token}` }
           })
         ]);
@@ -78,6 +79,7 @@ function Dashboard() {
     }
   }, [currentUser]);
 
+  // eslint-disable-next-line no-unused-vars
   const handleLogout = async () => {
     try {
       await signOut(auth);
