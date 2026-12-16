@@ -1,181 +1,190 @@
-import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Home, Dumbbell, Trophy, User, LogOut, Sun, Moon, ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { Menu, X, User, BarChart2, Award, Activity, LogOut, Sun, Moon } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
+import { useToast } from '../contexts/ToastContext';
+import { Avatar, Wordmark } from './ui';
 
-function Navbar() {
-  const { currentUser, logout } = useAuth();
-  const [isOpen, setIsOpen] = useState(false);
-  const location = useLocation();
-  const navigate = useNavigate();
+const LINKS = [
+  { to: '/home', label: 'Home', icon: Home },
+  { to: '/exercise', label: 'Train', icon: Dumbbell },
+  { to: '/challenges', label: 'Challenges', icon: Trophy },
+  { to: '/profile', label: 'Profile', icon: User },
+];
+
+export function ThemeToggle() {
   const { isDarkMode, toggleTheme } = useTheme();
+  return (
+    <button
+      onClick={toggleTheme}
+      className="btn-ghost h-10 w-10 p-0"
+      aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={isDarkMode ? 'Light mode' : 'Dark mode'}
+    >
+      {isDarkMode ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+    </button>
+  );
+}
 
-  const isActivePath = (path) => {
-    return location.pathname === path;
-  };
+function UserMenu() {
+  const { currentUser, logout } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const name = currentUser.displayName || currentUser.email?.split('@')[0] || 'You';
 
-  const navLinks = [
-    { path: '/home', name: 'Dashboard', icon: BarChart2 },
-    { path: '/exercise', name: 'Exercise', icon: Activity },
-    { path: '/challenges', name: 'Challenges', icon: Award },
-    { path: '/profile', name: 'Profile', icon: User }
-  ];
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
 
-  const handleLogout = async () => {
+  const signOut = async () => {
+    setOpen(false);
     try {
       await logout();
       navigate('/');
-    } catch (error) {
-      console.error('Logout failed:', error);
+      toast.info('Signed out. See you next workout!');
+    } catch {
+      toast.error('Could not sign out. Please try again.');
     }
   };
 
   return (
-    <nav className="fixed top-0 left-0 right-0 bg-white dark:bg-gray-900 shadow-md z-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-16">
-          <div className="flex items-center">
-            <Link to="/" className="flex items-center">
-              <span className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 text-transparent bg-clip-text">
-                FlexItOut
-              </span>
-            </Link>
+    <div className="relative" ref={ref}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-1.5 rounded-full p-1 pr-2 transition hover:bg-surface-2"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Account menu"
+      >
+        <Avatar name={name} size="h-8 w-8 text-xs" />
+        <ChevronDown className={`h-4 w-4 text-muted transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 mt-2 w-60 origin-top-right animate-scale-in rounded-2xl border border-line bg-surface p-2 shadow-lift">
+          <div className="px-3 py-2">
+            <p className="truncate text-sm font-semibold">{name}</p>
+            <p className="truncate text-xs text-muted">{currentUser.email}</p>
           </div>
-
-          {currentUser ? (
-            // Navigation for authenticated users
-            <div className="hidden md:flex items-center space-x-4">
-              {navLinks.map((link) => (
-                <Link
-                  key={link.path}
-                  to={link.path}
-                  className={`flex items-center px-3 py-2 rounded-md text-sm font-medium ${
-                    isActivePath(link.path)
-                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300'
-                      : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
-                  }`}
-                >
-                  <link.icon className="w-4 h-4 mr-2" />
-                  {link.name}
-                </Link>
-              ))}
-              {/* Theme Toggle Button */}
-              <button
-                onClick={toggleTheme}
-                className="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-                aria-label="Toggle theme"
-              >
-                {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              {/* Logout Button */}
-              <button
-                onClick={handleLogout}
-                className="flex items-center px-3 py-2 rounded-md text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
-              >
-                <LogOut className="w-4 h-4 mr-2" />
-                Logout
-              </button>
-            </div>
-          ) : (
-            // Navigation for non-authenticated users
-            <div className="hidden md:flex items-center space-x-4">
-              <button
-                onClick={toggleTheme}
-                className="p-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-                aria-label="Toggle theme"
-              >
-                {isDarkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-              </button>
-              <Link
-                to="/login"
-                className="text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white px-3 py-2 rounded-md text-sm font-medium"
-              >
-                Login
-              </Link>
-              <Link
-                to="/signup"
-                className="bg-blue-500 text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-blue-600"
-              >
-                Get Started
-              </Link>
-            </div>
-          )}
-
-          {/* Mobile menu button */}
-          <div className="md:hidden flex items-center space-x-2">
-            <button
-              onClick={toggleTheme}
-              className="p-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-              aria-label="Toggle theme"
-            >
-              {isDarkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            </button>
-            <button
-              onClick={() => setIsOpen(!isOpen)}
-              className="inline-flex items-center justify-center p-2 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-            >
-              {isOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Navigation */}
-      {isOpen && (
-        <div className="md:hidden">
-          <div className="px-2 pt-2 pb-3 space-y-1">
-            {currentUser ? (
-              <>
-                {navLinks.map((link) => (
-                  <Link
-                    key={link.path}
-                    to={link.path}
-                    className={`flex items-center px-3 py-2 rounded-md text-base font-medium ${
-                      isActivePath(link.path)
-                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300'
-                        : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
-                    }`}
-                    onClick={() => setIsOpen(false)}
-                  >
-                    <link.icon className="w-5 h-5 mr-3" />
-                    {link.name}
-                  </Link>
-                ))}
-                <button
-                  onClick={() => {
-                    handleLogout();
-                    setIsOpen(false);
-                  }}
-                  className="flex items-center w-full px-3 py-2 rounded-md text-base font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
-                >
-                  <LogOut className="w-5 h-5 mr-3" />
-                  Logout
-                </button>
-              </>
-            ) : (
-              <>
-                <Link
-                  to="/login"
-                  className="block px-3 py-2 rounded-md text-base font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
-                  onClick={() => setIsOpen(false)}
-                >
-                  Login
-                </Link>
-                <Link
-                  to="/signup"
-                  className="block px-3 py-2 rounded-md text-base font-medium bg-blue-500 text-white hover:bg-blue-600"
-                  onClick={() => setIsOpen(false)}
-                >
-                  Get Started
-                </Link>
-              </>
-            )}
-          </div>
+          <div className="my-1 h-px bg-line" />
+          <Link role="menuitem" to="/profile" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-surface-2">
+            <User className="h-4 w-4 text-muted" /> Profile
+          </Link>
+          <button role="menuitem" onClick={signOut} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-coral hover:bg-coral/10">
+            <LogOut className="h-4 w-4" /> Sign out
+          </button>
         </div>
       )}
-    </nav>
+    </div>
   );
 }
 
-export default Navbar;
+export default function Navbar() {
+  const { currentUser } = useAuth();
+  const location = useLocation();
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const onAuthPage = ['/login', '/signup'].includes(location.pathname);
+
+  return (
+    <>
+      {!onAuthPage && (
+      <header
+        className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
+          scrolled ? 'border-b border-line/80 bg-bg/80 backdrop-blur-xl' : 'border-b border-transparent bg-transparent'
+        }`}
+      >
+        <nav className="container-app flex h-16 items-center justify-between gap-4" aria-label="Main">
+          <Link to={currentUser ? '/home' : '/'} aria-label="FlexItOut home" className="rounded-lg">
+            <Wordmark />
+          </Link>
+
+          {currentUser && (
+            <div className="hidden items-center gap-1 rounded-2xl border border-line bg-surface/70 p-1 backdrop-blur md:flex">
+              {LINKS.map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  className={({ isActive }) =>
+                    `flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+                      isActive ? 'bg-ink text-bg' : 'text-muted hover:bg-surface-2 hover:text-ink'
+                    }`
+                  }
+                >
+                  <Icon className="h-4 w-4" aria-hidden />
+                  {label}
+                </NavLink>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 sm:gap-2">
+            <ThemeToggle />
+            {currentUser ? (
+              <UserMenu />
+            ) : (
+              !onAuthPage && (
+                <>
+                  <Link to="/login" className="btn-ghost hidden sm:inline-flex">
+                    Sign in
+                  </Link>
+                  <Link to="/signup" className="btn-primary">
+                    Get started
+                  </Link>
+                </>
+              )
+            )}
+          </div>
+        </nav>
+      </header>
+      )}
+
+      {currentUser && (
+        <nav
+          aria-label="Main mobile"
+          className="pb-safe fixed inset-x-0 bottom-0 z-50 border-t border-line bg-surface/90 pt-1.5 backdrop-blur-xl md:hidden"
+        >
+          <div className="mx-auto grid max-w-md grid-cols-4">
+            {LINKS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) =>
+                  `flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
+                    isActive ? 'text-ink' : 'text-muted'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={`grid h-8 w-12 place-items-center rounded-full transition ${isActive ? 'bg-accent text-accent-ink' : ''}`}>
+                      <Icon className="h-5 w-5" aria-hidden />
+                    </span>
+                    {label}
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        </nav>
+      )}
+    </>
+  );
+}

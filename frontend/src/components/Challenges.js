@@ -1,321 +1,295 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useAuth } from '../contexts/AuthContext';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Trophy, Target, Users, Calendar, ChevronRight, Plus, Dumbbell, X } from 'lucide-react';
+import { Plus, Users, CalendarDays, Target, Check, Play, Trophy, Clock } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import useApiData from '../hooks/useApiData';
+import { api } from '../lib/api';
+import { EXERCISES, getExercise, unitLabel } from '../lib/exercises';
+import { PageHeader, Modal, Segmented, Skeleton, EmptyState, ErrorNotice, ProgressBar, Avatar, Spinner } from './ui';
+import PoseFigure from './PoseFigure';
 
-import { API_BASE_URL } from '../api/config';
-function Challenges() {
+const DAY = 86400000;
+const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+
+// Challenge dates are whole days (stored as UTC midnight of the picked date).
+const dayOf = (value) => { const d = new Date(value); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+
+function statusOf(ch, now = Date.now()) {
+  const start = dayOf(ch.startDate).getTime();
+  const end = dayOf(ch.endDate).getTime() + DAY;
+  if (now < start) return { key: 'upcoming', label: `Starts ${dayOf(ch.startDate).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` };
+  if (now >= end) return { key: 'ended', label: 'Ended' };
+  const days = Math.round((end - startOfDay(now)) / DAY) - 1;
+  return { key: 'active', label: days <= 0 ? 'Ends today' : days === 1 ? 'Ends tomorrow' : `${days} days left` };
+}
+
+const blankForm = () => ({
+  title: '',
+  description: '',
+  exerciseType: 'squat',
+  targetReps: 30,
+  startDate: isoDay(new Date()),
+  endDate: isoDay(new Date(Date.now() + 7 * DAY)),
+});
+
+function CreateChallenge({ open, onClose, onCreated }) {
   const { currentUser } = useAuth();
-  const navigate = useNavigate();
-  const [challenges, setChallenges] = useState([]);
-  const [newChallenge, setNewChallenge] = useState({
-    title: '',
-    description: '',
-    exerciseType: 'pushup',
-    targetReps: 100,
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-  });
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const toast = useToast();
+  const [form, setForm] = useState(blankForm);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const ex = getExercise(form.exerciseType);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const fetchChallenges = async () => {
-    try {
-      console.log('Fetching challenges...');
-      const token = await currentUser.getIdToken();
-      console.log('Got token for fetch:', token);
-      
-      const response = await axios.get(`${API_BASE_URL}/challenges`, {
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      console.log('Fetched challenges:', response.data);
-      setChallenges(response.data);
-    } catch (error) {
-      console.error('Error fetching challenges:', error.response?.data || error.message);
-      alert('Failed to fetch challenges: ' + (error.response?.data?.message || error.message));
-    }
-  };
-
-  useEffect(() => {
-    fetchChallenges();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleCreateChallenge = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    setError('');
+    if (form.endDate < form.startDate) return setError('The end date must be on or after the start date.');
+    setBusy(true);
     try {
-      console.log('Creating challenge with data:', newChallenge);
-      const token = await currentUser.getIdToken();
-      console.log('Got token:', token);
-      
-      const response = await axios.post(`${API_BASE_URL}/challenges`, newChallenge, {
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      console.log('Challenge created:', response.data);
-      setShowCreateForm(false);
-      fetchChallenges();
-    } catch (error) {
-      console.error('Error creating challenge:', error.response?.data || error.message);
-      alert('Failed to create challenge: ' + (error.response?.data?.message || error.message));
+      const created = await api(currentUser, 'post', '/challenges', { ...form, targetReps: Number(form.targetReps) });
+      toast.success('Challenge created. You have joined it automatically.');
+      setForm(blankForm());
+      onCreated(created);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleJoinChallenge = async (challengeId) => {
-    try {
-      await axios.post(`${API_BASE_URL}/challenges/${challengeId}/join`, {}, {
-        headers: { Authorization: `Bearer ${await currentUser.getIdToken()}` }
-      });
-      fetchChallenges();
-    } catch (error) {
-      console.error('Error joining challenge:', error);
-    }
-  };
-
-  const handleStartChallenge = (challenge) => {
-    if (!challenge.exerciseType) {
-      console.error('No exercise type specified');
-      return;
-    }
-    
-    console.log('Starting challenge:', {
-      exerciseType: challenge.exerciseType,
-      challengeId: challenge._id,
-      targetReps: challenge.targetReps
-    });
-
-    navigate('/exercise', {
-      state: {
-        exerciseType: challenge.exerciseType.toLowerCase(),
-        challengeId: challenge._id,
-        targetReps: challenge.targetReps
-      }
-    });
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pt-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header Section */}
-        <div className="flex justify-between items-center mb-8">
-          <div>
-            <h1 className="text-3xl font-bold text-black dark:text-white flex items-center gap-2">
-              <Trophy className="h-8 w-8 text-yellow-500" />
-              Fitness Challenges
-            </h1>
-            <p className="mt-2 text-black dark:text-white">
-              Join challenges and compete with others
-            </p>
+    <Modal open={open} onClose={onClose} title="New challenge" labelledBy="new-challenge">
+      <form onSubmit={submit} className="space-y-4">
+        <fieldset>
+          <legend className="label">Exercise</legend>
+          <div className="grid grid-cols-4 gap-2">
+            {EXERCISES.map((x) => (
+              <label key={x.id} className={`flex cursor-pointer flex-col items-center rounded-xl border p-2 text-xs font-medium transition ${form.exerciseType === x.id ? 'border-accent-text bg-accent/15' : 'border-line hover:bg-surface-2'}`}>
+                <input type="radio" name="exerciseType" value={x.id} checked={form.exerciseType === x.id} onChange={set('exerciseType')} className="sr-only" />
+                <PoseFigure exercise={x.id} className="h-10 w-10" showFloor={false} joints={false} still />
+                {x.name}
+              </label>
+            ))}
           </div>
-          <button 
-            onClick={() => setShowCreateForm(true)}
-            className="flex items-center gap-2 px-6 py-3 bg-blue-600 dark:bg-blue-500 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transform hover:scale-105 transition-all duration-200 shadow-md hover:shadow-lg"
-          >
-            <Plus className="h-5 w-5" />
-            Create Challenge
+        </fieldset>
+        <div>
+          <label htmlFor="ch-title" className="label">Title</label>
+          <input id="ch-title" className="input" maxLength={80} required placeholder={`e.g. 7-day ${ex.name.toLowerCase()} sprint`} value={form.title} onChange={set('title')} />
+        </div>
+        <div>
+          <label htmlFor="ch-desc" className="label">Description</label>
+          <textarea id="ch-desc" className="input min-h-[80px] resize-y" maxLength={500} required placeholder="What's the goal? Any rules?" value={form.description} onChange={set('description')} />
+        </div>
+        <div>
+          <label htmlFor="ch-target" className="label">Target ({ex.unit === 'seconds' ? 'seconds held in one set' : 'reps in one set'})</label>
+          <input id="ch-target" type="number" inputMode="numeric" min={1} max={1000} required className="input" value={form.targetReps} onChange={set('targetReps')} />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="ch-start" className="label">Starts</label>
+            <input id="ch-start" type="date" required className="input" value={form.startDate} onChange={set('startDate')} />
+          </div>
+          <div>
+            <label htmlFor="ch-end" className="label">Ends</label>
+            <input id="ch-end" type="date" required min={form.startDate} className="input" value={form.endDate} onChange={set('endDate')} />
+          </div>
+        </div>
+        {error && <p role="alert" className="rounded-xl bg-coral/10 px-3 py-2 text-sm text-ink">{error}</p>}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? <Spinner /> : <Plus className="h-4 w-4" />} Create challenge
           </button>
         </div>
-
-        {/* Create Challenge Form */}
-        {showCreateForm && (
-          <div className="mb-8 bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 border dark:border-gray-700">
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-xl font-semibold text-black dark:text-white">Create New Challenge</h2>
-              <button 
-                onClick={() => setShowCreateForm(false)}
-                className="text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400"
-              >
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-            
-            <form onSubmit={handleCreateChallenge} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-black dark:text-white mb-1">Title</label>
-                  <input
-                    type="text"
-                    value={newChallenge.title}
-                    onChange={(e) => setNewChallenge({...newChallenge, title: e.target.value})}
-                    className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-black dark:text-white mb-1">Exercise Type</label>
-                  <select
-                    value={newChallenge.exerciseType}
-                    onChange={(e) => setNewChallenge({...newChallenge, exerciseType: e.target.value})}
-                    className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                  >
-                    <option value="pushup">Push-ups</option>
-                    <option value="squat">Squats</option>
-                    <option value="lunges">Lunges</option>
-                    <option value="plank">Plank</option>
-                  </select>
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-black dark:text-white mb-1">Description</label>
-                  <textarea
-                    value={newChallenge.description}
-                    onChange={(e) => setNewChallenge({...newChallenge, description: e.target.value})}
-                    className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                    rows="3"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-black dark:text-white mb-1">Target Reps</label>
-                  <input
-                    type="number"
-                    value={newChallenge.targetReps}
-                    onChange={(e) => setNewChallenge({...newChallenge, targetReps: parseInt(e.target.value)})}
-                    className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                    min="1"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-black dark:text-white mb-1">Duration</label>
-                  <div className="grid grid-cols-2 gap-4">
-                    <input
-                      type="date"
-                      value={newChallenge.startDate}
-                      onChange={(e) => setNewChallenge({...newChallenge, startDate: e.target.value})}
-                      className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                      required
-                    />
-                    <input
-                      type="date"
-                      value={newChallenge.endDate}
-                      onChange={(e) => setNewChallenge({...newChallenge, endDate: e.target.value})}
-                      className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400"
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition-all duration-200 transform hover:scale-105"
-                >
-                  <Plus className="h-5 w-5" />
-                  Create Challenge
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Challenges Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {challenges.map((challenge) => (
-            <div 
-              key={challenge._id} 
-              className="bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-xl transition-all duration-300 transform hover:scale-105 overflow-hidden border dark:border-gray-700"
-            >
-              {/* Challenge Header */}
-              <div className="p-6 border-b dark:border-gray-700">
-                <div className="flex justify-between items-start mb-4">
-                  <h3 className="text-xl font-bold text-black dark:text-white">{challenge.title}</h3>
-                  <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
-                    <Dumbbell className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                  </div>
-                </div>
-                <p className="text-black dark:text-white">{challenge.description}</p>
-              </div>
-
-              {/* Challenge Stats */}
-              <div className="px-6 py-4 grid grid-cols-3 gap-4 border-b dark:border-gray-700">
-                <div className="text-center">
-                  <Target className="h-5 w-5 text-green-500 dark:text-green-400 mx-auto mb-1" />
-                  <p className="text-sm text-black dark:text-white font-medium">{challenge.targetReps} reps</p>
-                </div>
-                <div className="text-center">
-                  <Users className="h-5 w-5 text-blue-500 dark:text-blue-400 mx-auto mb-1" />
-                  <p className="text-sm text-black dark:text-white font-medium">{challenge.participants.length}</p>
-                </div>
-                <div className="text-center">
-                  <Calendar className="h-5 w-5 text-purple-500 dark:text-purple-400 mx-auto mb-1" />
-                  <p className="text-sm text-black dark:text-white font-medium">
-                    {new Date(challenge.endDate).toLocaleDateString()}
-                  </p>
-                </div>
-              </div>
-
-              {/* Progress Bar */}
-              <div className="px-6 py-4">
-                <div className="mb-2 flex justify-between items-center">
-                  <span className="text-sm font-medium text-black dark:text-white">Progress</span>
-                  {challenge.participants.map(participant => {
-                    if (participant.userId === currentUser.uid) {
-                      // eslint-disable-next-line no-unused-vars
-                      const progress = (participant.completedReps / challenge.targetReps) * 100;
-                      return (
-                        <span key={participant.userId} className="text-sm text-black dark:text-white">
-                          {participant.completedReps}/{challenge.targetReps}
-                        </span>
-                      );
-                    }
-                    return null;
-                  })}
-                </div>
-                <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                  {challenge.participants.map(participant => {
-                    if (participant.userId === currentUser.uid) {
-                      const progress = (participant.completedReps / challenge.targetReps) * 100;
-                      return (
-                        <div
-                          key={participant.userId}
-                          className="h-full bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700"
-                          style={{ width: `${Math.min(progress, 100)}%` }}
-                        />
-                      );
-                    }
-                    return null;
-                  })}
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <div className="px-6 py-4">
-                {!challenge.participants.some(p => p.userId === currentUser.uid) ? (
-                  <button
-                    onClick={() => handleJoinChallenge(challenge._id)}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-green-600 dark:bg-green-500 text-white rounded-lg hover:bg-green-700 dark:hover:bg-green-600 transition-colors"
-                  >
-                    <Plus className="h-5 w-5" />
-                    Join Challenge
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => handleStartChallenge(challenge)}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 dark:bg-blue-500 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors"
-                  >
-                    <ChevronRight className="h-5 w-5" />
-                    Continue Challenge
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+      </form>
+    </Modal>
   );
 }
 
-export default Challenges; 
+function ChallengeCard({ ch, uid, onJoin, joining }) {
+  const navigate = useNavigate();
+  const ex = getExercise(ch.exerciseType);
+  const status = statusOf(ch);
+  const me = ch.participants.find((p) => p.userId === uid);
+  const finished = ch.participants.filter((p) => p.completed).length;
+  const progress = me ? (me.completed ? 100 : Math.min(100, (me.completedReps / ch.targetReps) * 100)) : 0;
+
+  const start = () =>
+    navigate('/exercise', {
+      state: { exerciseType: ch.exerciseType, challengeId: ch._id, targetReps: ch.targetReps, challengeTitle: ch.title },
+    });
+
+  const badge = {
+    active: 'bg-accent/15 text-accent-text',
+    upcoming: 'bg-sky/10 text-sky',
+    ended: 'bg-surface-2 text-muted',
+  }[status.key];
+
+  return (
+    <article className="card flex flex-col p-5 transition hover:-translate-y-0.5 hover:shadow-lift">
+      <div className="flex items-start gap-4">
+        <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-surface-2">
+          <PoseFigure exercise={ch.exerciseType} className="h-12 w-12" showFloor={false} joints={false} still />
+        </span>
+        <div className="min-w-0 flex-1">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge}`}>
+            <Clock className="h-3 w-3" /> {status.label}
+          </span>
+          <h3 className="mt-1.5 line-clamp-2 text-lg font-semibold leading-snug">{ch.title}</h3>
+        </div>
+      </div>
+      <p className="mt-3 line-clamp-2 text-sm text-muted">{ch.description}</p>
+
+      <dl className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
+        <div className="rounded-xl bg-surface-2 px-2 py-2">
+          <dt className="sr-only">Target</dt>
+          <Target className="mx-auto mb-1 h-4 w-4 text-muted" />
+          <dd className="font-semibold">{ch.targetReps} {ex?.unit === 'seconds' ? 'sec' : 'reps'}</dd>
+        </div>
+        <div className="rounded-xl bg-surface-2 px-2 py-2">
+          <dt className="sr-only">Participants</dt>
+          <Users className="mx-auto mb-1 h-4 w-4 text-muted" />
+          <dd className="font-semibold">{ch.participants.length} joined</dd>
+        </div>
+        <div className="rounded-xl bg-surface-2 px-2 py-2">
+          <dt className="sr-only">Ends</dt>
+          <CalendarDays className="mx-auto mb-1 h-4 w-4 text-muted" />
+          <dd className="font-semibold">{dayOf(ch.endDate).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</dd>
+        </div>
+      </dl>
+
+      <div className="mt-4 flex items-center gap-2">
+        <div className="flex -space-x-2">
+          {ch.participants.slice(0, 4).map((p) => (
+            <Avatar key={p.userId} name={p.username || '?'} size="h-6 w-6 text-[10px]" className="ring-2 ring-surface" />
+          ))}
+        </div>
+        <span className="text-xs text-muted">{finished} finished</span>
+      </div>
+
+      <div className="mt-auto pt-5">
+        {me && (
+          <div className="mb-3">
+            <div className="mb-1.5 flex justify-between text-xs">
+              <span className="text-muted">Your progress</span>
+              <span className="font-semibold">{me.completed ? `Done · +${me.points} pts` : `${me.completedReps}/${ch.targetReps}`}</span>
+            </div>
+            <ProgressBar value={progress} />
+          </div>
+        )}
+        {me?.completed ? (
+          <div className="flex items-center justify-center gap-2 rounded-xl bg-accent/15 py-2.5 text-sm font-semibold text-accent-text">
+            <Check className="h-4 w-4" /> Completed
+          </div>
+        ) : status.key === 'ended' ? (
+          <div className="rounded-xl bg-surface-2 py-2.5 text-center text-sm font-medium text-muted">Challenge ended</div>
+        ) : me ? (
+          <button onClick={start} disabled={status.key === 'upcoming'} className="btn-primary w-full">
+            <Play className="h-4 w-4" /> {status.key === 'upcoming' ? 'Not started yet' : `Go for ${ch.targetReps} ${unitLabel(ex, ch.targetReps)}`}
+          </button>
+        ) : (
+          <button onClick={() => onJoin(ch)} disabled={joining} className="btn-dark w-full">
+            {joining ? <Spinner /> : <Plus className="h-4 w-4" />} Join challenge
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export default function Challenges() {
+  const { currentUser } = useAuth();
+  const toast = useToast();
+  const { data, error, loading, reload, setData } = useApiData('/challenges', []);
+  const [tab, setTab] = useState('open');
+  const [creating, setCreating] = useState(false);
+  const [joiningId, setJoiningId] = useState(null);
+  const uid = currentUser?.uid;
+
+  const groups = useMemo(() => {
+    const list = data || [];
+    const mine = (c) => c.participants.some((p) => p.userId === uid);
+    const done = (c) => c.participants.some((p) => p.userId === uid && p.completed);
+    return {
+      open: list.filter((c) => statusOf(c).key !== 'ended' && !done(c)),
+      joined: list.filter((c) => mine(c) && !done(c) && statusOf(c).key !== 'ended'),
+      completed: list.filter(done),
+      ended: list.filter((c) => statusOf(c).key === 'ended' && !done(c)),
+    };
+  }, [data, uid]);
+
+  const join = async (ch) => {
+    setJoiningId(ch._id);
+    try {
+      const updated = await api(currentUser, 'post', `/challenges/${ch._id}/join`);
+      setData((data || []).map((c) => (c._id === updated._id ? updated : c)));
+      toast.success(`You joined "${ch.title}". Good luck!`);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setJoiningId(null);
+    }
+  };
+
+  const tabs = [
+    { value: 'open', label: 'Open', count: groups.open.length },
+    { value: 'joined', label: 'Joined', count: groups.joined.length },
+    { value: 'completed', label: 'Completed', count: groups.completed.length },
+    { value: 'ended', label: 'Ended', count: groups.ended.length },
+  ];
+  const shown = groups[tab];
+
+  return (
+    <main className="container-app pb-28 pt-24 md:pb-16">
+      <PageHeader
+        eyebrow="Compete"
+        title="Challenges"
+        subtitle="Set a target, invite your friends to join, and finish it in one set to earn a completion bonus."
+        action={
+          <button className="btn-primary btn-lg" onClick={() => setCreating(true)}>
+            <Plus className="h-4 w-4" /> New challenge
+          </button>
+        }
+      />
+
+      <div className="mb-6 overflow-x-auto">
+        <Segmented options={tabs} value={tab} onChange={setTab} label="Filter challenges" />
+      </div>
+
+      {error && <ErrorNotice message={error} onRetry={reload} />}
+
+      {loading && (data || []).length === 0 ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-2xl" />)}
+        </div>
+      ) : shown.length === 0 && !error ? (
+        <EmptyState
+          icon={Trophy}
+          title={{ open: 'No open challenges', joined: "You haven't joined any challenges", completed: 'No completed challenges yet', ended: 'No ended challenges' }[tab]}
+          action={tab !== 'ended' && <button className="btn-primary" onClick={() => (tab === 'joined' ? setTab('open') : setCreating(true))}>{tab === 'joined' ? 'See open challenges' : 'Create the first one'}</button>}
+        >
+          {tab === 'completed' ? 'Finish a joined challenge in one set and it lands here.' : 'Challenges are a fun way to keep each other going.'}
+        </EmptyState>
+      ) : (
+        <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {shown.map((ch) => (
+            <ChallengeCard key={ch._id} ch={ch} uid={uid} onJoin={join} joining={joiningId === ch._id} />
+          ))}
+        </div>
+      )}
+
+      <CreateChallenge
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(created) => {
+          setCreating(false);
+          setData([created, ...(data || [])]);
+          setTab('open');
+        }}
+      />
+    </main>
+  );
+}

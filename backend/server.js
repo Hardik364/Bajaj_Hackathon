@@ -5,8 +5,6 @@ const cors = require('cors');  // Added for handling Cross-Origin Resource Shari
 const authRoutes = require('./routes/auth');
 const exerciseRoutes = require('./routes/exercise');
 const challengeRoutes = require('./routes/challenges');
-const User = require('./models/User');
-const ExerciseRecord = require('./models/ExerciseRecord');
 const leaderboardRoutes = require('./routes/leaderboard'); // Import leaderboard routes
 
 require('dotenv').config(); // Load environment variables from .env file

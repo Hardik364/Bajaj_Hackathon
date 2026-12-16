@@ -1,175 +1,186 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Camera, ChartBar, CheckCircle } from 'lucide-react';
+import { ArrowRight, Camera, ShieldCheck, Gauge, Trophy, Flame, Sparkles, Github } from 'lucide-react';
+import PoseFigure from './PoseFigure';
+import usePrefersReducedMotion from '../hooks/usePrefersReducedMotion';
+import { EXERCISES } from '../lib/exercises';
 
-const LandingPage = () => {
+const CYCLE_MS = 2400;
+
+// A mock of the live workout screen: the figure squats, the counter ticks.
+function HeroDemo() {
+  const reduced = usePrefersReducedMotion();
+  const [reps, setReps] = useState(7);
+  useEffect(() => {
+    if (reduced) return undefined;
+    const t = setInterval(() => setReps((r) => (r >= 12 ? 1 : r + 1)), CYCLE_MS);
+    return () => clearInterval(t);
+  }, [reduced]);
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900">
-      {/* Hero Section */}
-      <div className="relative overflow-hidden">
-        <div className="container mx-auto px-6 pt-32 pb-24 text-center">
-          <h1 className="text-4xl md:text-6xl font-bold text-white mb-8 animate-fade-in">
-            Transform Your Fitness Journey with AI
-          </h1>
-          <p className="text-xl text-gray-300 mb-12 max-w-2xl mx-auto">
-            Experience the future of fitness with real-time AI form detection, personalized workouts, and progress tracking.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link
-              to="/signup"
-              className="bg-blue-500 hover:bg-blue-600 text-white px-8 py-4 rounded-full text-lg font-semibold transition-all transform hover:-translate-y-0.5"
-            >
-              Get Started Free
-            </Link>
-            <Link 
-              to="/login"
-              className="bg-white/10 hover:bg-white/20 text-white px-8 py-4 rounded-full text-lg font-semibold backdrop-blur-sm transition-all"
-            >
-              Sign In
-            </Link>
+    <div className="relative mx-auto w-full max-w-md">
+      <div className="absolute -inset-6 rounded-[2.5rem] bg-accent/25 blur-3xl" aria-hidden />
+      <div className="dark relative overflow-hidden rounded-[2rem] border border-white/10 bg-[#0d100d] p-4 text-ink shadow-lift">
+        <div className="grid-bg absolute inset-0 opacity-20" aria-hidden />
+        <div className="relative flex items-center justify-between text-xs">
+          <span className="flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 font-medium">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+            </span>
+            Tracking · Squats
+          </span>
+          <span className="tabular rounded-full bg-white/10 px-3 py-1.5 font-medium text-muted">00:{String(18 + reps * 2).padStart(2, '0')}</span>
+        </div>
+        <div className="relative flex justify-center py-2">
+          <PoseFigure exercise="squat" className="h-64 w-64" duration={CYCLE_MS / 1000} />
+          <span className="absolute right-6 top-24 rounded-lg bg-accent px-2 py-1 font-display text-xs font-bold text-accent-ink shadow-glow">92°</span>
+        </div>
+        <div className="relative grid grid-cols-[auto_1fr] items-end gap-4 rounded-2xl bg-white/5 p-4 backdrop-blur">
+          <div>
+            <p className="text-[11px] uppercase tracking-widest text-muted">Reps</p>
+            <p key={reps} className="tabular animate-pop font-display text-5xl font-bold leading-none text-accent">{reps}</p>
+          </div>
+          <div className="space-y-2 pb-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-muted">Form</span>
+              <span className="font-semibold">94%</span>
+            </div>
+            <div className="h-1.5 rounded-full bg-white/10"><div className="h-full w-[94%] rounded-full bg-accent" /></div>
+            <p className="text-xs text-muted">Good depth! Drive up</p>
           </div>
         </div>
       </div>
-
-      {/* Features Section */}
-      <div className="py-24 bg-gray-900/50">
-        <div className="container mx-auto px-6">
-          <h2 className="text-3xl font-bold text-center text-white mb-16">
-            Why Choose FlexItOut?
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
-            <FeatureCard 
-              icon={<Camera className="w-8 h-8 text-blue-400" />}
-              title="AI Form Detection"
-              description="Get real-time feedback on your exercise form using advanced AI technology"
-            />
-            <FeatureCard 
-              icon={<ChartBar className="w-8 h-8 text-blue-400" />}
-              title="Progress Tracking"
-              description="Monitor your improvements with detailed analytics and insights"
-            />
-            <FeatureCard 
-              icon={<Activity className="w-8 h-8 text-blue-400" />}
-              title="Daily Challenges"
-              description="Stay motivated with daily challenges and earn rewards"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* How It Works Section */}
-      <div className="py-24">
-        <div className="container mx-auto px-6">
-          <h2 className="text-3xl font-bold text-center text-white mb-16">
-            How It Works
-          </h2>
-          <div className="max-w-3xl mx-auto space-y-12">
-            <Step 
-              number="1"
-              title="Create Your Account"
-              description="Sign up and set your fitness goals"
-            />
-            <Step 
-              number="2"
-              title="Choose Your Workout"
-              description="Select from a variety of AI-powered exercises"
-            />
-            <Step 
-              number="3"
-              title="Start Training"
-              description="Get real-time feedback and track your progress"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Benefits Section */}
-      <div className="py-24 bg-gray-900/50">
-        <div className="container mx-auto px-6">
-          <h2 className="text-3xl font-bold text-center text-white mb-16">
-            Benefits
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto">
-            <Benefit
-              icon={<CheckCircle className="w-6 h-6 text-green-400" />}
-              title="Improve Form"
-              description="Get instant feedback on your exercise form to prevent injuries"
-            />
-            <Benefit
-              icon={<CheckCircle className="w-6 h-6 text-green-400" />}
-              title="Track Progress"
-              description="Monitor your fitness journey with detailed metrics"
-            />
-            <Benefit
-              icon={<CheckCircle className="w-6 h-6 text-green-400" />}
-              title="Stay Motivated"
-              description="Join challenges and compete with others"
-            />
-            <Benefit
-              icon={<CheckCircle className="w-6 h-6 text-green-400" />}
-              title="Community Support"
-              description="Connect with like-minded fitness enthusiasts"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* CTA Section */}
-      <div className="py-24 bg-gradient-to-r from-blue-600 to-purple-600">
-        <div className="container mx-auto px-6 text-center">
-          <h2 className="text-3xl font-bold text-white mb-8">
-            Ready to Start Your Fitness Journey?
-          </h2>
-          <Link
-            to="/signup"
-            className="bg-white text-blue-600 px-8 py-4 rounded-full text-lg font-semibold hover:bg-gray-100 transition-all inline-block"
-          >
-            Get Started Now
-          </Link>
-        </div>
-      </div>
-
-      {/* Footer */}
-      <footer className="bg-gray-900 py-12">
-        <div className="container mx-auto px-6 text-center text-gray-400">
-          <p>© 2024 FlexItOut. All rights reserved.</p>
-        </div>
-      </footer>
     </div>
   );
-};
+}
 
-// Helper Components
-const FeatureCard = ({ icon, title, description }) => (
-  <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-8 text-center hover:transform hover:-translate-y-2 transition-all">
-    <div className="inline-block p-3 bg-blue-500/10 rounded-full mb-4">
-      {icon}
-    </div>
-    <h3 className="text-xl font-semibold text-white mb-4">{title}</h3>
-    <p className="text-gray-400">{description}</p>
-  </div>
-);
+const STEPS = [
+  { icon: Camera, title: 'Prop up your phone or laptop', body: 'No wearables, no equipment. FlexItOut uses the camera you already have.' },
+  { icon: Gauge, title: 'Move. We watch your joints', body: 'A pose model tracks 17 points on your body and measures the angles that matter for each exercise.' },
+  { icon: Trophy, title: 'Clean reps become points', body: 'Deeper, steadier reps earn more. Build streaks, join challenges and climb the leaderboard.' },
+];
 
-const Step = ({ number, title, description }) => (
-  <div className="flex items-center gap-8">
-    <div className="w-12 h-12 bg-blue-500 rounded-full flex items-center justify-center text-xl font-bold text-white">
-      {number}
-    </div>
-    <div>
-      <h3 className="text-xl font-semibold text-white mb-2">{title}</h3>
-      <p className="text-gray-400">{description}</p>
-    </div>
-  </div>
-);
+export default function LandingPage() {
+  return (
+    <main className="overflow-hidden">
+      {/* Hero */}
+      <section className="relative pt-28 sm:pt-32">
+        <div className="grid-bg absolute inset-0 [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_70%)]" aria-hidden />
+        <div className="container-app relative grid items-center gap-14 pb-20 lg:grid-cols-[1.1fr_1fr] lg:pb-28">
+          <div className="stagger">
+            <span className="chip border-accent/40 bg-accent/10 text-accent-text">
+              <Sparkles className="h-3.5 w-3.5" /> Real-time AI form coach
+            </span>
+            <h1 className="isolate mt-6 text-5xl font-bold leading-[1.02] sm:text-6xl lg:text-7xl">
+              Your camera is now a <span className="relative whitespace-nowrap">personal<span className="absolute -bottom-1 left-0 h-3 w-full -rotate-1 rounded bg-accent/60 -z-10" aria-hidden /></span> trainer.
+            </h1>
+            <p className="mt-6 max-w-lg text-lg text-muted">
+              FlexItOut counts every clean rep, tells you how to fix your form while you move, and turns your workouts into points, streaks and challenges.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Link to="/signup" className="btn-primary btn-lg group">
+                Start training free <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+              </Link>
+              <Link to="/login" className="btn-secondary btn-lg">I have an account</Link>
+            </div>
+            <p className="mt-6 flex items-center gap-2 text-sm text-muted">
+              <ShieldCheck className="h-4 w-4 text-accent-text" /> Your video never leaves your device.
+            </p>
+          </div>
+          <div className="animate-fade-up [animation-delay:200ms]">
+            <HeroDemo />
+          </div>
+        </div>
+      </section>
 
-const Benefit = ({ icon, title, description }) => (
-  <div className="flex items-start gap-4">
-    {icon}
-    <div>
-      <h3 className="text-lg font-semibold text-white mb-2">{title}</h3>
-      <p className="text-gray-400">{description}</p>
-    </div>
-  </div>
-);
+      {/* Exercises */}
+      <section className="border-y border-line bg-surface py-20">
+        <div className="container-app">
+          <p className="eyebrow">Four moves, tracked joint by joint</p>
+          <h2 className="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Pick a move. FlexItOut knows what good form looks like.</h2>
+          <div className="mt-10 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            {EXERCISES.map((ex, i) => (
+              <div key={ex.id} className="card group overflow-hidden bg-bg p-3 transition sm:p-5 hover:-translate-y-1 hover:shadow-lift">
+                <div className="grid place-items-center rounded-xl bg-surface-2 py-3">
+                  <PoseFigure exercise={ex.id} className="h-24 w-24 sm:h-32 sm:w-32" duration={2.2 + i * 0.2} />
+                </div>
+                <h3 className="mt-4 text-lg font-semibold">{ex.name}</h3>
+                <p className="text-sm text-muted">{ex.short}</p>
+                <p className="mt-3 text-xs font-medium text-accent-text">
+                  {ex.pointsPerRep} pts per {ex.unit === 'seconds' ? 'second' : 'rep'}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-export default LandingPage; 
+      {/* How it works */}
+      <section className="py-20">
+        <div className="container-app">
+          <p className="eyebrow">How it works</p>
+          <h2 className="mt-3 text-3xl font-bold sm:text-4xl">Three steps, zero setup.</h2>
+          <ol className="mt-10 grid gap-4 md:grid-cols-3">
+            {STEPS.map(({ icon: Icon, title, body }, i) => (
+              <li key={title} className="card relative p-6">
+                <span className="absolute right-5 top-4 font-display text-6xl font-bold text-surface-2" aria-hidden>{i + 1}</span>
+                <span className="relative grid h-11 w-11 place-items-center rounded-xl bg-ink text-bg"><Icon className="h-5 w-5" /></span>
+                <h3 className="relative mt-5 text-lg font-semibold">{title}</h3>
+                <p className="relative mt-2 text-sm text-muted">{body}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* Privacy + motivation */}
+      <section className="pb-20">
+        <div className="container-app grid gap-4 lg:grid-cols-2">
+          <div className="card flex flex-col justify-between gap-6 p-8">
+            <ShieldCheck className="h-8 w-8 text-accent-text" />
+            <div>
+              <h3 className="text-2xl font-bold">Private by design</h3>
+              <p className="mt-2 text-muted">
+                Pose detection runs inside your browser. Nothing is recorded or uploaded; only your rep count, form score and points are saved to your account.
+              </p>
+            </div>
+          </div>
+          <div className="dark card relative flex flex-col justify-between gap-6 overflow-hidden border-white/10 bg-[#0d100d] p-8 text-ink">
+            <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-accent/25 blur-3xl" aria-hidden />
+            <Flame className="relative h-8 w-8 text-accent" />
+            <div className="relative">
+              <h3 className="text-2xl font-bold">Built to keep you coming back</h3>
+              <p className="mt-2 text-muted">
+                Daily streaks, a weekly activity chart, a global leaderboard and challenges anyone can create and join.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* CTA */}
+      <section className="pb-24">
+        <div className="container-app">
+          <div className="relative overflow-hidden rounded-[2rem] bg-accent px-8 py-14 text-center text-accent-ink sm:px-16">
+            <div className="absolute inset-0 opacity-20 [background-image:radial-gradient(rgb(20_32_4)_1px,transparent_1px)] [background-size:18px_18px]" aria-hidden />
+            <h2 className="relative text-3xl font-bold sm:text-5xl">Your first set is 60 seconds away.</h2>
+            <p className="relative mx-auto mt-4 max-w-md text-accent-ink/75">Create a free account, allow the camera, and start moving.</p>
+            <Link to="/signup" className="btn-dark btn-lg relative mt-8">
+              Create free account <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-line py-8">
+        <div className="container-app flex flex-col items-center justify-between gap-3 text-sm text-muted sm:flex-row">
+          <p>© {new Date().getFullYear()} FlexItOut</p>
+          <a href="https://github.com/Hardik364/Bajaj_Hackathon" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 hover:text-ink">
+            <Github className="h-4 w-4" /> Source on GitHub
+          </a>
+        </div>
+      </footer>
+    </main>
+  );
+}

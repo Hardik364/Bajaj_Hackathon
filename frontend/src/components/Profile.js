@@ -1,303 +1,227 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { updateProfile, sendPasswordResetEmail } from 'firebase/auth';
+import { Pencil, Save, LogOut, KeyRound, Zap, Flame, Target, Repeat, CalendarDays } from 'lucide-react';
+import { auth } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
-import axios from 'axios';
-import { User, Save, Edit2, TrendingUp, Activity, Target } from 'lucide-react';
+import { useToast } from '../contexts/ToastContext';
+import useApiData from '../hooks/useApiData';
+import { api } from '../lib/api';
+import { summarize } from '../lib/stats';
+import { EXERCISES, unitLabel } from '../lib/exercises';
+import { Avatar, Skeleton, StatTile, ErrorNotice, ProgressBar, Spinner } from './ui';
+import PoseFigure from './PoseFigure';
 
-import { API_BASE_URL } from '../api/config';
-function Profile() {
-  const { currentUser } = useAuth();
-  const [isEditing, setIsEditing] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [profile, setProfile] = useState({
-    username: '',
-    email: currentUser?.email || '',
-    profile: {
-      height: '',
-      weight: '',
-      fitnessLevel: 'beginner'
-    },
-    exerciseStats: {
-      points: 0,
-      totalExercises: 0,
-      accuracy: 0
-    }
-  });
+const LEVELS = [
+  { value: 'beginner', label: 'Beginner' },
+  { value: 'intermediate', label: 'Intermediate' },
+  { value: 'advanced', label: 'Advanced' },
+];
+
+const toForm = (p) => ({
+  username: p?.username || '',
+  height: p?.profile?.height || '',
+  weight: p?.profile?.weight || '',
+  fitnessLevel: p?.profile?.fitnessLevel || 'beginner',
+});
+
+export default function Profile() {
+  const { currentUser, logout } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const profile = useApiData('/routes/auth/profile');
+  const history = useApiData('/routes/exercise/history', []);
+  const stats = useMemo(() => summarize(history.data), [history.data]);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(toForm(null));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    fetchProfile();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser]);
+    if (profile.data && !editing) setForm(toForm(profile.data));
+  }, [profile.data, editing]);
 
-  const fetchProfile = async () => {
-    try {
-      const token = await currentUser.getIdToken();
-      
-      // Fetch both profile and exercise stats
-      const [profileResponse, exerciseResponse] = await Promise.all([
-        axios.get(`${API_BASE_URL}/routes/auth/profile`, {
-          headers: { Authorization: `Bearer ${token}` }
-        }),
-        axios.get(`${API_BASE_URL}/routes/exercise/history`, {
-          headers: { Authorization: `Bearer ${token}` }
-        })
-      ]);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-      // Calculate stats from exercise history
-      const exercises = exerciseResponse.data;
-      const totalPoints = exercises.reduce((sum, ex) => sum + (ex.points || 0), 0);
-      const totalExercises = exercises.length;
-      const averageAccuracy = exercises.length > 0
-        ? Math.round(exercises.reduce((sum, ex) => sum + (ex.accuracy || 0), 0) / exercises.length)
-        : 0;
-
-      setProfile({
-        ...profileResponse.data,
-        email: currentUser.email,
-        exerciseStats: {
-          points: totalPoints,
-          totalExercises,
-          accuracy: averageAccuracy
-        }
-      });
-      
-      setLoading(false);
-    } catch (error) {
-      console.error('Error fetching profile:', error);
-      setError('Failed to load profile');
-      setLoading(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
+    setError('');
+    if (!form.username.trim()) return setError('Choose a username.');
+    setSaving(true);
     try {
-      const token = await currentUser.getIdToken();
-      await axios.put(`${API_BASE_URL}/routes/auth/profile`, 
-        {
-          username: profile.username,
-          email: profile.email,
-          profile: profile.profile
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` }
-        }
-      );
-      setIsEditing(false);
-      fetchProfile(); // Refresh profile data
-    } catch (error) {
-      console.error('Error updating profile:', error);
-      setError('Failed to update profile');
+      const updated = await api(currentUser, 'put', '/routes/auth/profile', {
+        username: form.username.trim(),
+        profile: { height: form.height, weight: form.weight, fitnessLevel: form.fitnessLevel },
+      });
+      await updateProfile(currentUser, { displayName: updated.username }).catch(() => {});
+      profile.setData(updated);
+      setEditing(false);
+      toast.success('Profile saved.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    if (name.includes('.')) {
-      const [parent, child] = name.split('.');
-      setProfile(prev => ({
-        ...prev,
-        [parent]: {
-          ...prev[parent],
-          [child]: value
-        }
-      }));
-    } else {
-      setProfile(prev => ({
-        ...prev,
-        [name]: value
-      }));
+  const resetPassword = async () => {
+    try {
+      await sendPasswordResetEmail(auth, currentUser.email);
+      toast.success(`Password reset link sent to ${currentUser.email}.`);
+    } catch {
+      toast.error('Could not send the reset email. Try again in a minute.');
     }
   };
 
-  if (loading) return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pt-16 flex items-center justify-center">
-      <div className="text-xl text-black dark:text-white">Loading profile...</div>
-    </div>
-  );
+  const signOut = async () => {
+    await logout();
+    navigate('/');
+  };
 
-  if (error) return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pt-16 flex items-center justify-center">
-      <div className="text-xl text-red-500 dark:text-red-400">{error}</div>
-    </div>
-  );
+  const name = profile.data?.username || currentUser.displayName || currentUser.email.split('@')[0];
+  const joined = profile.data?.createdAt ? new Date(profile.data.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : null;
+  const level = LEVELS.find((l) => l.value === (profile.data?.profile?.fitnessLevel || 'beginner'))?.label;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pt-16">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Profile Card */}
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md overflow-hidden hover:shadow-lg transition-shadow">
-          <div className="relative h-32 bg-gradient-to-r from-blue-500 to-purple-600">
-            <div className="absolute -bottom-12 left-8">
-              <div className="bg-white dark:bg-gray-700 rounded-full p-2 shadow-lg">
-                <User className="w-20 h-20 text-blue-600 dark:text-blue-400" />
-              </div>
+    <main className="container-app max-w-5xl pb-28 pt-24 md:pb-16">
+      {profile.error && (
+        <div className="mb-6"><ErrorNotice message={profile.error} onRetry={profile.reload} /></div>
+      )}
+
+      {/* Identity */}
+      <section className="card animate-fade-up overflow-hidden">
+        <div className="dark relative h-28 overflow-hidden bg-[#0d100d] sm:h-32">
+          <div className="grid-bg absolute inset-0 opacity-30" aria-hidden />
+          <div className="absolute -right-10 -top-20 h-60 w-60 rounded-full bg-accent/30 blur-3xl" aria-hidden />
+          <PoseFigure exercise="lunges" className="absolute bottom-0 right-6 h-28 w-28 opacity-80 sm:h-32 sm:w-32" showFloor={false} />
+        </div>
+        <div className="relative flex flex-col gap-4 px-5 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-8">
+          <div className="-mt-10 flex items-end gap-4">
+            <Avatar name={name} size="h-20 w-20 text-2xl" className="ring-4 ring-surface" />
+            <div className="pb-1">
+              {profile.loading && !profile.data ? (
+                <Skeleton className="h-7 w-40" />
+              ) : (
+                <h1 className="text-2xl font-bold capitalize">{name}</h1>
+              )}
+              <p className="break-all text-sm text-muted">{currentUser.email}</p>
             </div>
           </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            {level && <span className="chip">{level}</span>}
+            {joined && <span className="chip"><CalendarDays className="h-3.5 w-3.5" /> Joined {joined}</span>}
+          </div>
+        </div>
+      </section>
 
-          <div className="p-6 pt-16">
-            <div className="flex justify-between items-center mb-6">
+      {/* Stats */}
+      <div className="stagger mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        {history.loading && history.data.length === 0 ? (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-[124px] rounded-2xl" />)
+        ) : (
+          <>
+            <StatTile label="Total points" value={stats.totalPoints.toLocaleString()} icon={Zap} />
+            <StatTile label="Day streak" value={stats.streak} icon={Flame} tone="coral" />
+            <StatTile label="Sets saved" value={stats.sets} icon={Repeat} tone="sky" />
+            <StatTile label="Avg form" value={`${stats.avgAccuracy}%`} icon={Target} tone="ink" />
+          </>
+        )}
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
+        {/* Details form */}
+        <section className="card p-5 sm:p-6 lg:col-span-3" aria-labelledby="details-title">
+          <div className="mb-5 flex items-center justify-between">
+            <h2 id="details-title" className="text-lg font-semibold">Your details</h2>
+            {!editing && (
+              <button className="btn-secondary" onClick={() => setEditing(true)} disabled={!profile.data}>
+                <Pencil className="h-4 w-4" /> Edit
+              </button>
+            )}
+          </div>
+          <form onSubmit={save} className="space-y-4">
+            <div>
+              <label htmlFor="username" className="label">Username</label>
+              <input id="username" className="input" maxLength={30} value={form.username} onChange={set('username')} disabled={!editing} />
+              <p className="mt-1 text-xs text-muted">Shown on the leaderboard and in challenges.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <h1 className="text-2xl font-bold text-black dark:text-white">
-                  {profile.username || currentUser.email.split('@')[0]}
-                </h1>
-                <p className="text-blue-600 dark:text-blue-400">{profile.email}</p>
+                <label htmlFor="height" className="label">Height (cm)</label>
+                <input id="height" type="number" inputMode="numeric" min={50} max={260} className="input" value={form.height} onChange={set('height')} disabled={!editing} placeholder="Optional" />
               </div>
-              <button
-                onClick={() => setIsEditing(!isEditing)}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
-              >
-                <Edit2 className="h-4 w-4" />
-                {isEditing ? 'Cancel' : 'Edit Profile'}
+              <div>
+                <label htmlFor="weight" className="label">Weight (kg)</label>
+                <input id="weight" type="number" inputMode="numeric" min={20} max={400} className="input" value={form.weight} onChange={set('weight')} disabled={!editing} placeholder="Optional" />
+              </div>
+            </div>
+            <fieldset disabled={!editing}>
+              <legend className="label">Fitness level</legend>
+              <div className="grid grid-cols-3 gap-2">
+                {LEVELS.map((l) => (
+                  <label
+                    key={l.value}
+                    className={`cursor-pointer rounded-xl border px-3 py-2.5 text-center text-sm font-medium transition ${
+                      form.fitnessLevel === l.value ? 'border-accent-text bg-accent/15 text-ink' : 'border-line text-muted hover:bg-surface-2'
+                    } ${!editing ? 'cursor-default opacity-70' : ''}`}
+                  >
+                    <input type="radio" name="fitnessLevel" value={l.value} checked={form.fitnessLevel === l.value} onChange={set('fitnessLevel')} className="sr-only" />
+                    {l.label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {error && <p role="alert" className="rounded-xl bg-coral/10 px-3 py-2 text-sm">{error}</p>}
+            {editing && (
+              <div className="flex justify-end gap-2 border-t border-line pt-4">
+                <button type="button" className="btn-ghost" onClick={() => { setEditing(false); setError(''); }}>Cancel</button>
+                <button type="submit" className="btn-primary" disabled={saving}>
+                  {saving ? <Spinner /> : <Save className="h-4 w-4" />} Save changes
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+
+        <div className="space-y-6 lg:col-span-2">
+          {/* Per-exercise breakdown */}
+          <section className="card p-5 sm:p-6" aria-labelledby="best-title">
+            <h2 id="best-title" className="mb-4 text-lg font-semibold">Personal bests</h2>
+            <ul className="space-y-4">
+              {EXERCISES.map((ex) => {
+                const b = stats.byExercise[ex.id];
+                const maxPoints = Math.max(1, ...Object.values(stats.byExercise).map((x) => x.points));
+                return (
+                  <li key={ex.id} className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-surface-2">
+                      <PoseFigure exercise={ex.id} className="h-8 w-8" showFloor={false} joints={false} still />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex justify-between text-sm">
+                        <span className="font-medium">{ex.name}</span>
+                        <span className="text-muted">{b ? `Best ${b.best} ${unitLabel(ex, b.best)}` : 'Not tried yet'}</span>
+                      </div>
+                      <ProgressBar value={b ? (b.points / maxPoints) * 100 : 0} className="mt-1.5 h-1.5" />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="card p-5 sm:p-6" aria-labelledby="account-title">
+            <h2 id="account-title" className="mb-3 text-lg font-semibold">Account</h2>
+            <div className="space-y-1">
+              <button onClick={resetPassword} className="btn-ghost w-full justify-start">
+                <KeyRound className="h-4 w-4" /> Send password reset email
+              </button>
+              <button onClick={signOut} className="btn-danger w-full justify-start">
+                <LogOut className="h-4 w-4" /> Sign out
               </button>
             </div>
-
-            <form onSubmit={handleSubmit} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Basic Information */}
-                <div className="space-y-4">
-                  <h2 className="text-lg font-semibold text-black dark:text-white border-b dark:border-gray-700 pb-2">
-                    Basic Information
-                  </h2>
-                  
-                  <div>
-                    <label className="block text-sm font-medium text-black dark:text-white mb-1">
-                      Username
-                    </label>
-                    <input
-                      type="text"
-                      name="username"
-                      value={profile.username}
-                      onChange={handleChange}
-                      disabled={!isEditing}
-                      className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 transition-colors disabled:bg-gray-100 dark:disabled:bg-gray-800"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-black dark:text-white mb-1">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      value={profile.email}
-                      disabled
-                      className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-gray-100 dark:bg-gray-800 text-black dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                {/* Physical Information */}
-                <div className="space-y-4">
-                  <h2 className="text-lg font-semibold text-black dark:text-white border-b dark:border-gray-700 pb-2">
-                    Physical Information
-                  </h2>
-                  
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-black dark:text-white mb-1">
-                        Height (cm)
-                      </label>
-                      <input
-                        type="number"
-                        name="profile.height"
-                        value={profile.profile.height}
-                        onChange={handleChange}
-                        disabled={!isEditing}
-                        className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 transition-colors disabled:bg-gray-100 dark:disabled:bg-gray-800"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-black dark:text-white mb-1">
-                        Weight (kg)
-                      </label>
-                      <input
-                        type="number"
-                        name="profile.weight"
-                        value={profile.profile.weight}
-                        onChange={handleChange}
-                        disabled={!isEditing}
-                        className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 transition-colors disabled:bg-gray-100 dark:disabled:bg-gray-800"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-black dark:text-white mb-1">
-                      Fitness Level
-                    </label>
-                    <select
-                      name="profile.fitnessLevel"
-                      value={profile.profile.fitnessLevel}
-                      onChange={handleChange}
-                      disabled={!isEditing}
-                      className="w-full px-4 py-2 rounded-lg border dark:border-gray-600 bg-white dark:bg-gray-700 text-black dark:text-white focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 transition-colors disabled:bg-gray-100 dark:disabled:bg-gray-800"
-                    >
-                      <option value="beginner">Beginner</option>
-                      <option value="intermediate">Intermediate</option>
-                      <option value="advanced">Advanced</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {isEditing && (
-                <div className="flex justify-end pt-4 border-t dark:border-gray-700">
-                  <button
-                    type="submit"
-                    className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition-colors"
-                  >
-                    <Save className="h-4 w-4" />
-                    Save Changes
-                  </button>
-                </div>
-              )}
-            </form>
-          </div>
-        </div>
-
-        {/* Stats Section */}
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 hover:shadow-lg transition-all duration-300">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-black dark:text-white">Total Points</h3>
-              <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
-                <TrendingUp className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-              </div>
-            </div>
-            <p className="text-3xl font-bold mt-4 text-black dark:text-white">
-              {profile.exerciseStats?.points || 0}
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 hover:shadow-lg transition-all duration-300">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-black dark:text-white">Exercises Done</h3>
-              <div className="p-2 bg-green-100 dark:bg-green-900 rounded-lg">
-                <Activity className="h-5 w-5 text-green-600 dark:text-green-400" />
-              </div>
-            </div>
-            <p className="text-3xl font-bold mt-4 text-black dark:text-white">
-              {profile.exerciseStats?.totalExercises || 0}
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 hover:shadow-lg transition-all duration-300">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-black dark:text-white">Accuracy</h3>
-              <div className="p-2 bg-purple-100 dark:bg-purple-900 rounded-lg">
-                <Target className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-              </div>
-            </div>
-            <p className="text-3xl font-bold mt-4 text-black dark:text-white">
-              {profile.exerciseStats?.accuracy || 0}%
-            </p>
-          </div>
+          </section>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
-
-export default Profile;

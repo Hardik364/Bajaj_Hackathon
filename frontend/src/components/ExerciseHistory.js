@@ -1,68 +1,42 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useAuth } from '../contexts/AuthContext';
+import React from 'react';
+import { Trophy } from 'lucide-react';
+import { getExercise, unitLabel } from '../lib/exercises';
+import { relativeDay } from '../lib/stats';
+import PoseFigure from './PoseFigure';
 
-import { API_BASE_URL } from '../api/config';
-function ExerciseHistory() {
-  const [exercises, setExercises] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const { currentUser } = useAuth();
-
-  useEffect(() => {
-    const fetchExerciseHistory = async () => {
-      try {
-        const token = await currentUser.getIdToken();
-        const response = await axios.get(`${API_BASE_URL}/challenges/exercise-history`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        setExercises(response.data);
-      } catch (error) {
-        console.error('Error fetching exercise history:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchExerciseHistory();
-  }, [currentUser]);
-
-  if (loading) return <div>Loading exercise history...</div>;
-
+// List of saved sets, newest first.
+export default function ExerciseHistory({ items, limit = 6 }) {
   return (
-    <div className="space-y-4">
-      <h2 className="text-xl font-semibold">Exercise History</h2>
-      <div className="grid gap-4">
-        {exercises.map((exercise) => (
-          <div key={exercise._id} className="bg-white p-4 rounded-lg shadow">
-            <div className="flex justify-between items-center">
-              <h3 className="font-semibold capitalize">{exercise.exerciseType}</h3>
-              <span className="text-green-600 font-semibold">+{exercise.points} points</span>
+    <ul className="divide-y divide-line">
+      {items.slice(0, limit).map((set) => {
+        const ex = getExercise(set.exerciseType);
+        return (
+          <li key={set.id || set._id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-surface-2">
+              <PoseFigure exercise={set.exerciseType} className="h-9 w-9" showFloor={false} joints={false} still />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">
+                {ex?.name || set.exerciseType}
+                <span className="text-muted"> · {set.reps} {unitLabel(ex, set.reps)}</span>
+              </p>
+              <p className="flex items-center gap-1.5 truncate text-xs text-muted">
+                {set.challengeId && (
+                  <>
+                    <Trophy className="h-3 w-3 text-accent-text" />
+                    <span className="truncate">{set.challengeId.title || 'Challenge'}</span>
+                    <span aria-hidden>·</span>
+                  </>
+                )}
+                {relativeDay(set.completedAt)} · {set.accuracy}% form
+              </p>
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <span className="text-gray-600">Reps:</span> {exercise.reps}
-              </div>
-              <div>
-                <span className="text-gray-600">Accuracy:</span> {exercise.accuracy}%
-              </div>
-              <div>
-                <span className="text-gray-600">Score:</span> {exercise.score}
-              </div>
-              <div>
-                <span className="text-gray-600">Completed:</span>{' '}
-                {new Date(exercise.completedAt).toLocaleDateString()}
-              </div>
-            </div>
-            {exercise.challengeId && (
-              <div className="mt-2 text-sm text-blue-600">
-                Challenge: {exercise.challengeId.title}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
+            <span className="tabular shrink-0 rounded-lg bg-accent/15 px-2 py-1 font-display text-xs font-bold text-accent-text">
+              +{set.points}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
-
-export default ExerciseHistory; 

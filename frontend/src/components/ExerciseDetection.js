@@ -1,942 +1,708 @@
-import React, { useRef, useEffect, useState } from 'react';
-import * as tf from '@tensorflow/tfjs';
-import * as poseDetection from '@tensorflow-models/pose-detection';
-import { X, Activity, ChevronLeft, Trophy, Play, RefreshCw } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft, Play, Square, X, Camera, CameraOff, CheckCircle2, Volume2, VolumeX, Trophy, RotateCcw,
+  Info, Loader2, ShieldCheck, LayoutDashboard,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { api } from '../lib/api';
+import { EXERCISES, getExercise, unitLabel, estimatePoints } from '../lib/exercises';
+import { createCounter, updateCounter, counterValue, sessionAccuracy } from '../lib/poseLogic';
+import PoseFigure from './PoseFigure';
+import { Modal, Spinner, ProgressBar } from './ui';
 
-import { API_BASE_URL } from '../api/config';
-const EXERCISE_TYPES = [
-  {
-    id: 'pushup',
-    name: 'Push-ups',
-    description: 'Upper body strength exercise',
-    points: 100,
-    instructions: 'Keep your back straight and lower your chest until your elbows form 90 degrees',
-    targetAngles: {
-      elbow: { min: 60, max: 130 },
-      back: { min: 150, max: 210 }
-    },
-    keypoints: ['left_shoulder', 'left_elbow', 'left_wrist', 'right_shoulder', 'right_elbow', 'right_wrist']
-  },
-  {
-    id: 'squat',
-    name: 'Squats',
-    description: 'Lower body strength exercise',
-    points: 150,
-    instructions: 'Keep your back straight and lower your body until thighs are parallel to ground',
-    targetAngles: {
-      knee: { min: 70, max: 120 },
-      hip: { min: 60, max: 120 }
-    },
-    keypoints: ['left_hip', 'left_knee', 'left_ankle', 'right_hip', 'right_knee', 'right_ankle']
-  },
-  {
-    id: 'lunges',
-    name: 'Lunges',
-    description: 'Lower body and balance exercise',
-    points: 120,
-    instructions: 'Step forward and lower your back knee towards the ground',
-    targetAngles: {
-      frontKnee: { min: 80, max: 110 },
-      backKnee: { min: 80, max: 110 },
-      torso: { min: 155, max: 205 }
-    },
-    keypoints: ['left_hip', 'left_knee', 'left_ankle', 'right_hip', 'right_knee', 'right_ankle']
-  },
-  {
-    id: 'plank',
-    name: 'Plank',
-    description: 'Core strength and stability exercise',
-    points: 50,
-    instructions: 'Maintain a straight line from head to heels',
-    targetAngles: {
-      elbow: { min: 80, max: 100 },
-      back: { min: 165, max: 195 }
-    },
-    keypoints: ['left_shoulder', 'left_elbow', 'left_wrist', 'right_shoulder', 'right_elbow', 'right_wrist', 'left_hip', 'right_hip', 'left_ankle', 'right_ankle']
+// ---------------------------------------------------------------------------
+// Pose model: loaded once per visit and shared. TensorFlow is imported on
+// demand so the rest of the app stays light.
+let detectorPromise = null;
+function loadDetector() {
+  if (!detectorPromise) {
+    detectorPromise = (async () => {
+      const tf = await import('@tensorflow/tfjs');
+      const poseDetection = await import('@tensorflow-models/pose-detection');
+      await tf.ready();
+      return poseDetection.createDetector(poseDetection.SupportedModels.MoveNet, {
+        modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
+        enableSmoothing: true,
+      });
+    })().catch((err) => {
+      detectorPromise = null;
+      throw err;
+    });
   }
+  return detectorPromise;
+}
+
+const BONES = [
+  ['left_shoulder', 'right_shoulder'], ['left_shoulder', 'left_elbow'], ['left_elbow', 'left_wrist'],
+  ['right_shoulder', 'right_elbow'], ['right_elbow', 'right_wrist'], ['left_shoulder', 'left_hip'],
+  ['right_shoulder', 'right_hip'], ['left_hip', 'right_hip'], ['left_hip', 'left_knee'],
+  ['left_knee', 'left_ankle'], ['right_hip', 'right_knee'], ['right_knee', 'right_ankle'],
 ];
 
-function ExerciseDetection() {
+function drawSkeleton(ctx, keypoints, good) {
+  const { width, height } = ctx.canvas;
+  ctx.clearRect(0, 0, width, height);
+  const pts = {};
+  keypoints.forEach((k) => { if ((k.score ?? 0) > 0.3) pts[k.name] = k; });
+  const scale = width / 640;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 5 * scale;
+  ctx.strokeStyle = good ? 'rgba(190, 242, 100, 0.95)' : 'rgba(255, 255, 255, 0.85)';
+  BONES.forEach(([a, b]) => {
+    if (!pts[a] || !pts[b]) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+    ctx.stroke();
+  });
+  Object.values(pts).forEach((k) => {
+    if (k.name.includes('eye') || k.name.includes('ear')) return;
+    ctx.beginPath();
+    ctx.arc(k.x, k.y, 6 * scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#0a0c0a';
+    ctx.fill();
+    ctx.lineWidth = 3 * scale;
+    ctx.strokeStyle = good ? '#bef264' : '#ffffff';
+    ctx.stroke();
+  });
+  ctx.lineWidth = 5 * scale;
+}
+
+const CAMERA_ERRORS = {
+  denied: {
+    title: 'Camera access is blocked',
+    body: 'Allow camera access for this site in your browser (look for the camera icon in the address bar), then try again.',
+  },
+  missing: { title: 'No camera found', body: 'Connect a webcam or open FlexItOut on your phone, then try again.' },
+  busy: { title: 'Your camera is in use', body: 'Close other apps or tabs using the camera (video calls, etc.), then try again.' },
+  insecure: { title: 'Camera needs a secure connection', body: 'Open FlexItOut over https to use the camera.' },
+  model: { title: "Couldn't load the AI model", body: 'Check your internet connection and try again. The model downloads once (about 3 MB).' },
+};
+
+const cameraErrorKey = (err) => {
+  if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'denied';
+  if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') return 'missing';
+  if (err?.name === 'NotReadableError' || err?.name === 'AbortError') return 'busy';
+  return 'missing';
+};
+
+const formatTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
+const readSound = () => {
+  try { return localStorage.getItem('flexitout-sound') !== 'off'; } catch { return true; }
+};
+
+// ---------------------------------------------------------------------------
+
+function ExercisePicker({ onPick }) {
+  return (
+    <main className="container-app pb-28 pt-24 md:pb-16">
+      <div className="mb-8 animate-fade-up">
+        <p className="eyebrow mb-2">Train</p>
+        <h1 className="text-3xl font-bold sm:text-4xl">What are we doing today?</h1>
+        <p className="mt-2 text-muted">Pick a move. You'll set a target and position your camera next.</p>
+      </div>
+      <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {EXERCISES.map((ex, i) => (
+          <button
+            key={ex.id}
+            onClick={() => onPick(ex.id)}
+            className="card group flex items-center gap-5 p-5 text-left transition hover:-translate-y-0.5 hover:border-accent-text/40 hover:shadow-lift"
+          >
+            <span className="grid h-28 w-28 shrink-0 place-items-center rounded-2xl bg-surface-2">
+              <PoseFigure exercise={ex.id} className="h-24 w-24" duration={2.2 + i * 0.2} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xl font-semibold">{ex.name}</span>
+              <span className="block text-sm text-muted">{ex.short}</span>
+              <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent-text">
+                {ex.pointsPerRep} pts per {ex.unit === 'seconds' ? 'second' : 'rep'}
+              </span>
+            </span>
+            <Play className="h-5 w-5 shrink-0 text-muted transition group-hover:translate-x-0.5 group-hover:text-ink" />
+          </button>
+        ))}
+      </div>
+      <p className="mt-6 flex items-center gap-2 text-sm text-muted">
+        <ShieldCheck className="h-4 w-4 text-accent-text" /> Pose detection runs on this device. Video is never uploaded.
+      </p>
+    </main>
+  );
+}
+
+export default function ExerciseDetection() {
   const location = useLocation();
   const navigate = useNavigate();
   const { currentUser } = useAuth();
 
-  // Get exercise info from location state
-  const exerciseType = location.state?.exerciseType;
-  const challengeId = location.state?.challengeId;
-  const targetReps = location.state?.targetReps;
+  const challengeId = location.state?.challengeId || null;
+  const challengeTitle = location.state?.challengeTitle || null;
+  const [exerciseId, setExerciseId] = useState(location.state?.exerciseType || null);
+  const exercise = getExercise(exerciseId);
+  const [target, setTarget] = useState(() => location.state?.targetReps || exercise?.targets[1] || 10);
 
-  // Find the exercise configuration
-  const currentExercise = EXERCISE_TYPES.find(ex => ex.id === exerciseType);
+  // select (picker) -> setup -> starting -> countdown -> active -> saving -> done
+  const [phase, setPhase] = useState(exercise ? 'setup' : 'select');
+  const [problem, setProblem] = useState(null);
+  const [modelState, setModelState] = useState('idle'); // idle | loading | ready | error
+  const [hud, setHud] = useState({ value: 0, accuracy: 0, feedback: '', visible: false, angle: null });
+  const [flash, setFlash] = useState(0);
+  const [countdown, setCountdown] = useState(3);
+  const [elapsed, setElapsed] = useState(0);
+  const [result, setResult] = useState(null);
+  const [sound, setSound] = useState(readSound);
+  const [aspect, setAspect] = useState(4 / 3);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
-  const [detector, setDetector] = useState(null);
-  const [isExerciseStarted, setIsExerciseStarted] = useState(false);
-  const [exerciseStats, setExerciseStats] = useState({
-    count: 0,
-    accuracy: 0,
-    feedback: '',
-    score: 0
-  });
-  const [lastPoseState, setLastPoseState] = useState(null);
-  const [stateConfidence, setStateConfidence] = useState(0);
-  const detectionRef = useRef(null);
-  const confidenceThreshold = 1.5;
-  const lastValidPoseTime = useRef(Date.now());
-  const MIN_POSE_INTERVAL = 250;
+  const streamRef = useRef(null);
+  const detectorRef = useRef(null);
+  const counterRef = useRef(null);
+  const phaseRef = useRef(phase);
+  const runningRef = useRef(false);
+  const rafRef = useRef(null);
+  const audioRef = useRef(null);
+  const startedAtRef = useRef(0);
+  const finishingRef = useRef(false);
+  const soundRef = useRef(sound);
+  const targetRef = useRef(target);
 
-  const [challengeCompleted, setChallengeCompleted] = useState(false);
+  phaseRef.current = phase;
+  soundRef.current = sound;
+  targetRef.current = target;
 
-  // Initialize detector
+  // A new visit (e.g. "Quick start" from the dashboard or a challenge) resets the screen.
   useEffect(() => {
-    async function initializeDetector() {
-      try {
-        await tf.ready();
-        const detectorConfig = {
-          modelType: poseDetection.movenet.modelType.SINGLEPOSE_THUNDER
-        };
-        const detector = await poseDetection.createDetector(
-          poseDetection.SupportedModels.MoveNet,
-          detectorConfig
-        );
-        setDetector(detector);
-      } catch (error) {
-        console.error('Error initializing detector:', error);
-      }
-    }
-    initializeDetector();
+    const id = location.state?.exerciseType || null;
+    const ex = getExercise(id);
+    setExerciseId(id);
+    setTarget(location.state?.targetReps || ex?.targets[1] || 10);
+    setPhase(ex ? 'setup' : 'select');
+    setResult(null);
+    setProblem(null);
+  }, [location.key, location.state]);
 
-    return () => {
-      if (detectionRef.current) {
-        cancelAnimationFrame(detectionRef.current);
-      }
-    };
+  // Start downloading the model while the user reads the setup screen.
+  useEffect(() => {
+    if (phase !== 'setup' || modelState === 'ready' || modelState === 'loading') return;
+    setModelState('loading');
+    loadDetector()
+      .then((d) => { detectorRef.current = d; setModelState('ready'); })
+      .catch(() => setModelState('error'));
+  }, [phase, modelState]);
+
+  const beep = useCallback((freq = 880, ms = 90) => {
+    if (!soundRef.current || !audioRef.current) return;
+    try {
+      const ctx = audioRef.current;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + ms / 1000);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + ms / 1000 + 0.02);
+    } catch {
+      // sound is optional
+    }
   }, []);
 
-  // Set up webcam
-  useEffect(() => {
-    async function setupCamera() {
-      if (!isExerciseStarted) return;
+  const stopCamera = useCallback(() => {
+    runningRef.current = false;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+  }, []);
 
+  // Always release the camera when leaving the page.
+  useEffect(() => stopCamera, [stopCamera]);
+
+  const finish = useCallback(async () => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    const counter = counterRef.current;
+    const value = counter ? counterValue(counter) : 0;
+    const accuracy = counter ? sessionAccuracy(counter) : 0;
+    const seconds = Math.round((performance.now() - startedAtRef.current) / 1000);
+    stopCamera();
+
+    const base = { value, accuracy, seconds, exerciseId, challengeId, target: targetRef.current };
+    if (value < 1) {
+      setResult({ ...base, saved: false, empty: true });
+      setPhase('done');
+      finishingRef.current = false;
+      return;
+    }
+    setPhase('saving');
+    await save(base);
+    finishingRef.current = false;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exerciseId, challengeId, stopCamera]);
+
+  const save = async (base) => {
+    const payload = { exerciseType: base.exerciseId, reps: base.value, accuracy: base.accuracy, score: base.value * base.accuracy };
+    const completesChallenge = base.challengeId && base.value >= base.target;
+    try {
+      if (completesChallenge) {
+        const res = await api(currentUser, 'put', `/challenges/${base.challengeId}/complete`, { ...payload, completedReps: base.value });
+        setResult({ ...base, saved: true, points: res.points, bonus: res.bonus, completedChallenge: true });
+      } else {
+        const rec = await api(currentUser, 'post', '/routes/exercise/complete', payload);
+        setResult({ ...base, saved: true, points: rec.points, bonus: 0, missedChallenge: !!base.challengeId });
+      }
+    } catch (err) {
+      setResult({ ...base, saved: false, error: err.message });
+    }
+    setPhase('done');
+  };
+
+  const loop = useCallback(async () => {
+    if (!runningRef.current) return;
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const detector = detectorRef.current;
+    if (video && canvas && detector && video.readyState >= 2) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user' },
-          audio: false,
-        });
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      } catch (error) {
-        console.error('Error accessing webcam:', error);
-      }
-    }
-
-    setupCamera();
-
-    return () => {
-      if (videoRef.current?.srcObject) {
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        const tracks = videoRef.current.srcObject.getTracks();
-        tracks.forEach(track => track.stop());
-      }
-    };
-  }, [isExerciseStarted]);
-
-  // Exercise setup effect
-  useEffect(() => {
-    if (exerciseType) {
-      console.log('Setting up exercise:', exerciseType);
-      setExerciseStats({
-        count: 0,
-        accuracy: 0,
-        feedback: '',
-        score: 0
-      });
-      setIsExerciseStarted(false);
-    }
-  }, [exerciseType]);
-
-  // Pose detection effect
-  useEffect(() => {
-    async function detectPose() {
-      if (!detector || !videoRef.current || !canvasRef.current || !isExerciseStarted) return;
-
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext('2d');
-
-      if (video.readyState === 4) {
-        try {
-          const poses = await detector.estimatePoses(video);
-          
-          // Clear and draw video frame
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-          if (poses.length > 0) {
-            const pose = poses[0];
-            
-            // Draw skeleton
-            drawPose(pose, ctx);
-            
-            // Calculate and check form
-            const formCheck = checkExerciseForm(pose);
-            
-            if (formCheck) {
-              // Draw form guidelines
-              drawFormGuidelines(ctx, pose, currentExercise);
-              
-              // Draw angle measurements
-              const angles = calculateExerciseAngles(pose, currentExercise);
-              drawAngleMeasurements(ctx, pose, angles);
-              
-              // State management with accuracy threshold
-              if (formCheck.state && formCheck.isValidPose && formCheck.accuracy > 40) {
-                if (formCheck.state === lastPoseState) {
-                  setStateConfidence(prev => Math.min(prev + 1.5, confidenceThreshold));
-                } else {
-                  if (Date.now() - lastValidPoseTime.current > MIN_POSE_INTERVAL) {
-                    setStateConfidence(0);
-                  }
-                }
-
-                // Count rep with accuracy threshold
-                if (
-                  (stateConfidence >= confidenceThreshold - 1.5 || 
-                   Date.now() - lastValidPoseTime.current > MIN_POSE_INTERVAL) &&
-                  formCheck.state !== lastPoseState
-                ) {
-                  if (formCheck.state === 'up' && lastPoseState === 'down') {
-                    setExerciseStats(prev => ({
-                      ...prev,
-                      count: prev.count + 1,
-                      score: (prev.count + 1) * Math.max(formCheck.accuracy, 60)
-                    }));
-                    lastValidPoseTime.current = Date.now();
-                  }
-                  setLastPoseState(formCheck.state);
-                }
-              } else {
-                // Reset state confidence if accuracy is too low
-                setStateConfidence(0);
-              }
-
-              // Update stats regardless of accuracy
-              setExerciseStats(prev => ({
-                ...prev,
-                accuracy: formCheck.accuracy,
-                feedback: formCheck.accuracy <= 50 
-                  ? "Improve your form to count reps" 
-                  : formCheck.feedback
-              }));
+        const poses = await detector.estimatePoses(video);
+        if (!runningRef.current) return;
+        const keypoints = poses[0]?.keypoints || [];
+        let res = null;
+        if (phaseRef.current === 'active' && counterRef.current) {
+          res = updateCounter(counterRef.current, keypoints, performance.now());
+          if (res.event) {
+            const v = counterValue(counterRef.current);
+            if (res.event.type === 'rep') {
+              setFlash((f) => f + 1);
+              beep(res.event.accuracy >= 80 ? 988 : 784);
+            } else if (v % 10 === 0) {
+              setFlash((f) => f + 1);
+              beep(988);
             }
           }
-        } catch (error) {
-          console.error('Error in pose detection:', error);
+          const counter = counterRef.current;
+          const value = counterValue(counter);
+          setHud((h) => {
+            const next = { value, accuracy: sessionAccuracy(counter), feedback: res.feedback, visible: res.visible, angle: res.angle };
+            return h.value === next.value && h.accuracy === next.accuracy && h.feedback === next.feedback && h.visible === next.visible && h.angle === next.angle ? h : next;
+          });
+          if (value >= targetRef.current) {
+            beep(1319, 220);
+            finish();
+            return;
+          }
+        } else {
+          const visible = keypoints.filter((k) => (k.score ?? 0) > 0.3).length >= 10;
+          setHud((h) => (h.visible === visible ? h : { ...h, visible }));
         }
+        drawSkeleton(canvas.getContext('2d'), keypoints, res?.visible);
+      } catch {
+        // a dropped frame is fine; keep going
       }
+    }
+    rafRef.current = requestAnimationFrame(loop);
+  }, [beep, finish]);
 
-      detectionRef.current = requestAnimationFrame(detectPose);
+  const start = async () => {
+    setProblem(null);
+    setResult(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setProblem('insecure');
+      return;
+    }
+    try {
+      audioRef.current ||= new (window.AudioContext || window.webkitAudioContext)();
+      audioRef.current.resume?.();
+    } catch {
+      // no audio support
+    }
+    setPhase('starting');
+    try {
+      const [stream, detector] = await Promise.all([
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }),
+        loadDetector().catch((e) => { e.isModel = true; throw e; }),
+      ]);
+      detectorRef.current = detector;
+      setModelState('ready');
+      streamRef.current = stream;
+      const video = videoRef.current;
+      video.srcObject = stream;
+      await new Promise((resolve) => {
+        if (video.readyState >= 1) resolve();
+        else video.onloadedmetadata = () => resolve();
+      });
+      await video.play().catch(() => {});
+      const w = video.videoWidth || 640;
+      const h = video.videoHeight || 480;
+      canvasRef.current.width = w;
+      canvasRef.current.height = h;
+      setAspect(w / h);
+    } catch (err) {
+      stopCamera();
+      setPhase('setup');
+      if (err?.isModel) setModelState('error');
+      setProblem(err?.isModel ? 'model' : cameraErrorKey(err));
+      return;
     }
 
-    if (isExerciseStarted) {
-      detectPose();
-    }
+    counterRef.current = createCounter(exerciseId);
+    setHud({ value: 0, accuracy: 0, feedback: 'Get into position', visible: false, angle: null });
+    setElapsed(0);
+    runningRef.current = true;
+    rafRef.current = requestAnimationFrame(loop);
+    setCountdown(3);
+    setPhase('countdown');
+  };
 
-    return () => {
-      if (detectionRef.current) {
-        cancelAnimationFrame(detectionRef.current);
-      }
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detector, isExerciseStarted, lastPoseState, currentExercise, stateConfidence]);
-
-  // Modify the pose detection effect to check for completion
+  // 3-2-1 before counting starts.
   useEffect(() => {
-    if (challengeId && exerciseStats.count >= targetReps && !challengeCompleted) {
-      // Only record and show completion for challenges
-      recordExercise();
+    if (phase !== 'countdown') return undefined;
+    if (countdown === 0) {
+      startedAtRef.current = performance.now();
+      counterRef.current = createCounter(exerciseId);
+      beep(1175, 160);
+      setPhase('active');
+      return undefined;
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exerciseStats.count, targetReps, challengeCompleted, challengeId]);
+    beep(660, 120);
+    const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [phase, countdown, exerciseId, beep]);
 
-  // Improved angle calculation with confidence threshold
-  const calculateAngle = (pointA, pointB, pointC, confidenceThreshold = 0.2) => {
-    if (!pointA?.score || !pointB?.score || !pointC?.score) return null;
-    if (pointA.score < confidenceThreshold || pointB.score < confidenceThreshold || pointC.score < confidenceThreshold) return null;
+  // Workout clock.
+  useEffect(() => {
+    if (phase !== 'active') return undefined;
+    const t = setInterval(() => setElapsed(Math.round((performance.now() - startedAtRef.current) / 1000)), 500);
+    return () => clearInterval(t);
+  }, [phase]);
 
-    const radians = Math.atan2(pointC.y - pointB.y, pointC.x - pointB.x) -
-                   Math.atan2(pointA.y - pointB.y, pointA.x - pointB.x);
-    let angle = Math.abs(radians * 180.0 / Math.PI);
-    
-    if (angle > 180.0) {
-      angle = 360 - angle;
-    }
-    return angle;
+  const discard = () => {
+    stopCamera();
+    setPhase('setup');
   };
 
-  // Add a function to validate required keypoints
-  const validateKeypoints = (pose, requiredKeypoints, confidenceThreshold = 0.2) => {
-    if (!pose?.keypoints) return false;
-    
-    const minimumKeypoints = Math.floor(requiredKeypoints.length * 0.7);
-    
-    const validKeypoints = requiredKeypoints.filter(keypointName => {
-      const keypoint = pose.keypoints.find(kp => kp.name === keypointName);
-      return keypoint && keypoint.score >= confidenceThreshold;
-    });
-
-    return validKeypoints.length >= minimumKeypoints;
-  };
-
-  // Add a function to calculate exercise-specific angles
-  const calculateExerciseAngles = (pose, exercise) => {
-    const angles = {};
-    
-    // eslint-disable-next-line default-case
-    switch (exercise.id) {
-      case 'pushup':
-        const leftShoulder = pose.keypoints.find(kp => kp.name === 'left_shoulder');
-        const leftElbow = pose.keypoints.find(kp => kp.name === 'left_elbow');
-        const leftWrist = pose.keypoints.find(kp => kp.name === 'left_wrist');
-        const rightShoulder = pose.keypoints.find(kp => kp.name === 'right_shoulder');
-        const rightElbow = pose.keypoints.find(kp => kp.name === 'right_elbow');
-        const rightWrist = pose.keypoints.find(kp => kp.name === 'right_wrist');
-  
-        angles.leftElbow = calculateAngle(leftShoulder, leftElbow, leftWrist);
-        angles.rightElbow = calculateAngle(rightShoulder, rightElbow, rightWrist);
-        break;
-  
-      case 'squat':
-        const leftHip = pose.keypoints.find(kp => kp.name === 'left_hip');
-        const leftKnee = pose.keypoints.find(kp => kp.name === 'left_knee');
-        const leftAnkle = pose.keypoints.find(kp => kp.name === 'left_ankle');
-        const rightHip = pose.keypoints.find(kp => kp.name === 'right_hip');
-        const rightKnee = pose.keypoints.find(kp => kp.name === 'right_knee');
-        const rightAnkle = pose.keypoints.find(kp => kp.name === 'right_ankle');
-  
-        angles.leftKnee = calculateAngle(leftHip, leftKnee, leftAnkle);
-        angles.rightKnee = calculateAngle(rightHip, rightKnee, rightAnkle);
-        break;
-  
-      case 'lunges':
-        const lungLeftHip = pose.keypoints.find(kp => kp.name === 'left_hip');
-        const lungLeftKnee = pose.keypoints.find(kp => kp.name === 'left_knee');
-        const lungLeftAnkle = pose.keypoints.find(kp => kp.name === 'left_ankle');
-        const lungRightHip = pose.keypoints.find(kp => kp.name === 'right_hip');
-        const lungRightKnee = pose.keypoints.find(kp => kp.name === 'right_knee');
-        const lungRightAnkle = pose.keypoints.find(kp => kp.name === 'right_ankle');
-  
-        angles.frontKnee = calculateAngle(lungLeftHip, lungLeftKnee, lungLeftAnkle);
-        angles.backKnee = calculateAngle(lungRightHip, lungRightKnee, lungRightAnkle);
-        break;
-  
-      case 'plank':
-        const plankLeftShoulder = pose.keypoints.find(kp => kp.name === 'left_shoulder');
-        const plankLeftElbow = pose.keypoints.find(kp => kp.name === 'left_elbow');
-        const plankLeftWrist = pose.keypoints.find(kp => kp.name === 'left_wrist');
-        const plankRightShoulder = pose.keypoints.find(kp => kp.name === 'right_shoulder');
-        const plankRightElbow = pose.keypoints.find(kp => kp.name === 'right_elbow');
-        const plankRightWrist = pose.keypoints.find(kp => kp.name === 'right_wrist');
-  
-        angles.leftElbow = calculateAngle(plankLeftShoulder, plankLeftElbow, plankLeftWrist);
-        angles.rightElbow = calculateAngle(plankRightShoulder, plankRightElbow, plankRightWrist);
-        break;
-    }
-  
-    return angles;
-  };
-  
-  const determineExerciseState = (angles, exercise) => {
-    let state = null;
-    let feedback = '';
-    let accuracy = 100;
-  
-    // eslint-disable-next-line default-case
-    switch (exercise.id) {
-      case 'pushup':
-        const elbowAngle = angles.leftElbow || angles.rightElbow;
-        const backAngle = angles.back;
-
-        if (elbowAngle) {
-          if (elbowAngle < exercise.targetAngles.elbow.min + 10) {
-            state = 'down';
-            feedback = 'Good, now push up';
-          } else if (elbowAngle > exercise.targetAngles.elbow.max - 10) {
-            state = 'up';
-            feedback = 'Good, now go down slowly';
-          }
-
-          if (backAngle && (backAngle < exercise.targetAngles.back.min || backAngle > exercise.targetAngles.back.max)) {
-            feedback = 'Try to keep your back straight';
-            accuracy -= 20;
-          }
-        }
-        break;
-  
-      case 'squat':
-        const kneeAngle = angles.leftKnee || angles.rightKnee;
-        const hipAngle = angles.leftHip || angles.rightHip;
-
-        if (kneeAngle) {
-          if (kneeAngle < exercise.targetAngles.knee.min + 10) {
-            state = 'down';
-            feedback = 'Good depth, now stand up';
-          } else if (kneeAngle > exercise.targetAngles.knee.max - 10) {
-            state = 'up';
-            feedback = 'Good, now squat down';
-          }
-
-          if (hipAngle && (hipAngle < exercise.targetAngles.hip.min || hipAngle > exercise.targetAngles.hip.max)) {
-            feedback = 'Try to keep your back straight';
-            accuracy -= 20;
-          }
-        }
-        break;
-  
-      case 'lunges':
-        const frontKneeAngle = angles.frontKnee;
-        const backKneeAngle = angles.backKnee;
-        if (frontKneeAngle && backKneeAngle) {
-          if (frontKneeAngle < exercise.targetAngles.frontKnee.min || 
-              backKneeAngle < exercise.targetAngles.backKnee.min) {
-            state = 'down';
-            feedback = 'Good depth! Push back up';
-          } else if (frontKneeAngle > exercise.targetAngles.frontKnee.max || 
-                     backKneeAngle > exercise.targetAngles.backKnee.max) {
-            state = 'up';
-            feedback = 'Lunge deeper';
-            accuracy -= 15;
-          } else {
-            state = 'transition';
-            feedback = 'Good form! Keep going';
-          }
-        }
-        break;
-  
-      case 'plank':
-        const plankElbowAngle = angles.leftElbow || angles.rightElbow;
-        if (plankElbowAngle) {
-          if (plankElbowAngle < exercise.targetAngles.elbow.min) {
-            state = 'incorrect';
-            feedback = 'Raise your body slightly';
-            accuracy -= 15;
-          } else if (plankElbowAngle > exercise.targetAngles.elbow.max) {
-            state = 'incorrect';
-            feedback = 'Lower your body slightly';
-            accuracy -= 15;
-          } else {
-            state = 'correct';
-            feedback = 'Great plank form! Keep holding';
-          }
-        }
-        break;
-    }
-  
-    return { state, feedback, accuracy };
-  };
-
-  // Check exercise state and form with confidence tracking
-  const checkExerciseForm = (pose) => {
-    if (!currentExercise || !pose.keypoints) return null;
-
-    // Validate required keypoints are visible
-    const isValidPose = validateKeypoints(pose, currentExercise.keypoints);
-    if (!isValidPose) {
-      return {
-        state: null,
-        feedback: 'Please ensure your full body is visible',
-        accuracy: 0,
-        isValidPose: false
-      };
-    }
-
-    // Calculate angles for the current exercise
-    const angles = calculateExerciseAngles(pose, currentExercise);
-    
-    // Determine exercise state and feedback
-    const { state, feedback, accuracy } = determineExerciseState(angles, currentExercise);
-
-    return {
-      state,
-      feedback,
-      accuracy,
-      isValidPose: true
-    };
-  };
-
-  // Add this function after your other helper functions
-  const drawFormGuidelines = (ctx, pose, exercise) => {
-    if (!pose || !exercise) return;
-
-    // Set drawing styles for guidelines
-    ctx.strokeStyle = 'rgba(0, 255, 0, 0.5)';
-    ctx.lineWidth = 2;
-
-    // Draw exercise-specific guidelines
-    // eslint-disable-next-line default-case
-    switch (exercise.id) {
-      case 'pushup':
-        // Draw back alignment line
-        const leftShoulder = pose.keypoints.find(kp => kp.name === 'left_shoulder');
-        const leftHip = pose.keypoints.find(kp => kp.name === 'left_hip');
-        if (leftShoulder?.score > 0.3 && leftHip?.score > 0.3) {
-          ctx.beginPath();
-          ctx.moveTo(leftShoulder.x, leftShoulder.y);
-          ctx.lineTo(leftHip.x, leftHip.y);
-          ctx.stroke();
-        }
-        break;
-
-      case 'squat':
-        // Draw depth line
-        const leftKnee = pose.keypoints.find(kp => kp.name === 'left_knee');
-        if (leftKnee?.score > 0.3) {
-          ctx.setLineDash([5, 5]);
-          ctx.beginPath();
-          ctx.moveTo(0, leftKnee.y);
-          ctx.lineTo(ctx.canvas.width, leftKnee.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        break;
-    }
-  };
-
-  // Add this function to draw angle measurements
-  const drawAngleMeasurements = (ctx, pose, angles) => {
-    if (!pose || !angles) return;
-
-    ctx.font = '16px Arial';
-    ctx.fillStyle = 'white';
-    ctx.strokeStyle = 'black';
-    ctx.lineWidth = 3;
-
-    Object.entries(angles).forEach(([angleName, angle]) => {
-      if (angle) {
-        // Find appropriate keypoint to place text
-        const keypoint = pose.keypoints.find(kp => kp.name.includes(angleName.toLowerCase()));
-        if (keypoint?.score > 0.3) {
-          const text = `${Math.round(angle)}°`;
-          ctx.strokeText(text, keypoint.x + 10, keypoint.y + 10);
-          ctx.fillText(text, keypoint.x + 10, keypoint.y + 10);
-        }
-      }
+  const toggleSound = () => {
+    setSound((s) => {
+      try { localStorage.setItem('flexitout-sound', s ? 'off' : 'on'); } catch { /* ignore */ }
+      return !s;
     });
   };
 
-  // Rest of the component (drawPose and return statement) remains the same...
-  const drawPose = (pose, ctx) => {
-    // Draw keypoints
-    pose.keypoints.forEach(keypoint => {
-      if (keypoint.score > 0.3) {
-        ctx.beginPath();
-        ctx.arc(keypoint.x, keypoint.y, 5, 0, 2 * Math.PI);
-        ctx.fillStyle = 'red';
-        ctx.fill();
-        ctx.closePath();
-      }
-    });
-
-    // Draw skeleton
-    const connections = [
-      ['left_shoulder', 'right_shoulder'],
-      ['left_shoulder', 'left_elbow'],
-      ['right_shoulder', 'right_elbow'],
-      ['left_elbow', 'left_wrist'],
-      ['right_elbow', 'right_wrist'],
-      ['left_shoulder', 'left_hip'],
-      ['right_shoulder', 'right_hip'],
-      ['left_hip', 'right_hip'],
-      ['left_hip', 'left_knee'],
-      ['right_hip', 'right_knee'],
-      ['left_knee', 'left_ankle'],
-      ['right_knee', 'right_ankle']
-    ];
-
-    ctx.strokeStyle = 'blue';
-    ctx.lineWidth = 2;
-
-    connections.forEach(([first, second]) => {
-      const firstPoint = pose.keypoints.find(kp => kp.name === first);
-      const secondPoint = pose.keypoints.find(kp => kp.name === second);
-
-      if (firstPoint?.score > 0.3 && secondPoint?.score > 0.3) {
-        ctx.beginPath();
-        ctx.moveTo(firstPoint.x, firstPoint.y);
-        ctx.lineTo(secondPoint.x, secondPoint.y);
-        ctx.stroke();
-      }
-    });
+  const pick = (id) => {
+    const ex = getExercise(id);
+    setExerciseId(id);
+    setTarget(ex.targets[1]);
+    setPhase('setup');
   };
 
-  // Add this component for the exercise info overlay
-  // eslint-disable-next-line no-unused-vars
-  const ExerciseInfoOverlay = ({ exercise, stats, onEnd }) => {
-    return (
-      <div className="absolute top-4 left-4 bg-white/90 p-4 rounded-lg shadow-lg max-w-xs">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="font-bold text-xl">{exercise.name}</h3>
-          <button
-            onClick={() => {
-              // Cancel animation frame before ending
-              if (detectionRef.current) {
-                cancelAnimationFrame(detectionRef.current);
-                detectionRef.current = null;
-              }
-              onEnd();
-            }}
-            className="text-red-500 hover:text-red-700"
-          >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-        
-        <div className="space-y-2">
-          <p className="text-3xl font-bold text-blue-600">
-            Reps: {stats.count}
-          </p>
-          <div className="flex items-center space-x-2">
-            <span className="text-lg">Accuracy:</span>
-            <div className="flex-1 bg-gray-200 rounded-full h-4">
-              <div 
-                className="bg-blue-600 rounded-full h-4 transition-all duration-300"
-                style={{ width: `${stats.accuracy}%` }}
-              />
-            </div>
-            <span className="text-lg">{stats.accuracy}%</span>
-          </div>
-          <p className="text-lg">Score: {stats.score}</p>
-          {stats.feedback && (
-            <div className={`p-2 rounded ${
-              stats.feedback.includes('Good') ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
-            }`}>
-              {stats.feedback}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
+  if (phase === 'select' || !exercise) return <ExercisePicker onPick={pick} />;
 
-  // Add this component for exercise instructions
-  const ExerciseInstructions = ({ exercise }) => {
-    const getTips = () => {
-      switch (exercise.id) {
-        case 'pushup':
-          return "Keep your core tight and body straight throughout the movement";
-        case 'squat':
-          return "Keep your chest up, knees aligned with toes, and maintain proper depth";
-        case 'plank':
-          return "Maintain a straight line from head to heels, engage your core";
-        case 'lunges':
-          return "Keep your upper body straight, step forward with control";
-        default:
-          return "";
-      }
-    };
-
-    return (
-      <div className="absolute bottom-4 left-4 right-4 bg-white/90 p-4 rounded-lg shadow-lg">
-        <h4 className="font-semibold mb-2">{exercise.name} Instructions:</h4>
-        <p>{exercise.instructions}</p>
-        <div className="mt-2 text-sm text-gray-600">
-          <span className="font-medium">Tips: </span>
-          {getTips()}
-        </div>
-      </div>
-    );
-  };
-
-  // Add function to mark challenge as completed
-  // eslint-disable-next-line no-unused-vars
-  const markChallengeCompleted = async () => {
-    try {
-      const token = await currentUser.getIdToken();
-      const exerciseConfig = EXERCISE_TYPES.find(ex => ex.id === exerciseType);
-      const pointsEarned = exerciseConfig ? exerciseConfig.points : 0;
-
-      await axios.put(
-        `${API_BASE_URL}/challenges/${challengeId}/complete`,
-        {
-          completedReps: exerciseStats.count,
-          accuracy: exerciseStats.accuracy,
-          score: exerciseStats.score,
-          points: pointsEarned
-        },
-        {
-          headers: { 
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
-      setChallengeCompleted(true);
-    } catch (error) {
-      console.error('Error marking challenge as completed:', error);
-    }
-  };
-
-  // Update the CompletionOverlay component
-  const CompletionOverlay = () => {
-    const exerciseConfig = EXERCISE_TYPES.find(ex => ex.id === exerciseType);
-    const pointsEarned = exerciseConfig ? exerciseConfig.points : 0;
-
-    const handleBackToChallenges = () => {
-      // First stop the webcam
-      if (videoRef.current?.srcObject) {
-        const tracks = videoRef.current.srcObject.getTracks();
-        tracks.forEach(track => track.stop());
-      }
-      
-      // Cancel any ongoing animation frame
-      if (detectionRef.current) {
-        cancelAnimationFrame(detectionRef.current);
-      }
-      
-      // Clean up state
-      setIsExerciseStarted(false);
-      setChallengeCompleted(false);
-      
-      // Navigate to challenges page
-      navigate('/challenges');
-    };
-
-    return (
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-        <div className="bg-white dark:bg-gray-800 p-8 rounded-2xl text-center max-w-md w-full mx-4 shadow-xl border dark:border-gray-700">
-          <div className="w-16 h-16 bg-green-100 dark:bg-green-900 rounded-full flex items-center justify-center mx-auto mb-6">
-            <Trophy className="h-8 w-8 text-green-600 dark:text-green-400" />
-          </div>
-          <h2 className="text-2xl font-bold text-black dark:text-white mb-4">
-            Challenge Completed! 🎉
-          </h2>
-          <div className="space-y-2 mb-6">
-            <p className="text-lg text-black dark:text-white">
-              You've reached the target of {targetReps} reps!
-            </p>
-            <p className="text-2xl font-bold text-green-600 dark:text-green-400">
-              +{pointsEarned} Points Earned!
-            </p>
-          </div>
-          <div className="space-y-3">
-            <button
-              onClick={handleBackToChallenges}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 dark:bg-blue-500 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-all duration-200 transform hover:scale-105"
-            >
-              <ChevronLeft className="h-5 w-5" />
-              Back to Challenges
-            </button>
-            <button
-              onClick={() => {
-                setIsExerciseStarted(false);
-                setChallengeCompleted(false);
-              }}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-white rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition-all duration-200"
-            >
-              <RefreshCw className="h-5 w-5" />
-              Continue Exercising
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  // Update the exercise selection UI
-  const ExerciseSelection = () => (
-    <div className="text-center">
-      <h2 className="text-2xl font-bold text-black dark:text-white mb-6">Choose Your Exercise</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {EXERCISE_TYPES.map((exercise) => (
-          <button
-            key={exercise.id}
-            onClick={() => {
-              navigate('/exercise', {
-                state: { 
-                  exerciseType: exercise.id,
-                  challengeId: null,
-                  targetReps: null
-                }
-              });
-            }}
-            className="group bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-xl p-6 transition-all duration-300 transform hover:scale-105 border dark:border-gray-700"
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-xl font-semibold text-black dark:text-white">{exercise.name}</h3>
-              <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
-                <Activity className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-              </div>
-            </div>
-            <p className="text-black dark:text-white mb-4">{exercise.description}</p>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-blue-600 dark:text-blue-400">{exercise.points} points</span>
-              <span className="text-green-600 dark:text-green-400">Start Exercise →</span>
-            </div>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-
-  // Update the recordExercise function
-  const recordExercise = async () => {
-    try {
-      const token = await currentUser.getIdToken();
-      
-      // Always record the exercise
-      await axios.post(
-        `${API_BASE_URL}/routes/exercise/complete`,
-        {
-          exerciseType,
-          reps: exerciseStats.count,
-          accuracy: exerciseStats.accuracy,
-          score: exerciseStats.score
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` }
-        }
-      );
-
-      // Only complete challenge and show overlay if this is part of a challenge
-      if (challengeId) {
-        await axios.put(
-          `${API_BASE_URL}/challenges/${challengeId}/complete`,
-          {
-            completedReps: exerciseStats.count,
-            accuracy: exerciseStats.accuracy,
-            score: exerciseStats.score
-          },
-          {
-            headers: { Authorization: `Bearer ${token}` }
-          }
-        );
-        setChallengeCompleted(true);
-      }
-    } catch (error) {
-      console.error('Error recording exercise:', error);
-    }
-  };
+  const inSession = ['starting', 'countdown', 'active', 'saving'].includes(phase);
+  const unit = exercise.unit === 'seconds' ? 'sec' : 'reps';
+  const progress = Math.min(100, (hud.value / target) * 100);
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pt-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 hover:shadow-lg transition-shadow">
-          {!currentExercise ? (
-            <ExerciseSelection />
-          ) : (
-            <div>
-              <div className="mb-8">
-                <h1 className="text-3xl font-bold text-black dark:text-white flex items-center gap-3">
-                  <Activity className="h-8 w-8 text-blue-600 dark:text-blue-400" />
-                  {currentExercise.name}
-                </h1>
-                <p className="text-black dark:text-white mt-2">{currentExercise.description}</p>
-              </div>
+    <main className="container-app pb-28 pt-24 md:pb-16">
+      {/* Top bar */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          {!inSession && (
+            <button
+              onClick={() => (challengeId ? navigate('/challenges') : setPhase('select'))}
+              className="btn-ghost h-10 w-10 p-0"
+              aria-label={challengeId ? 'Back to challenges' : 'Choose another exercise'}
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          )}
+          <div>
+            {challengeId && (
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-accent-text">
+                <Trophy className="h-3.5 w-3.5" /> {challengeTitle || 'Challenge'}
+              </p>
+            )}
+            <h1 className="text-2xl font-bold sm:text-3xl">{exercise.name}</h1>
+          </div>
+        </div>
+        <button onClick={toggleSound} className="btn-secondary" aria-pressed={sound}>
+          {sound ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          Sound {sound ? 'on' : 'off'}
+        </button>
+      </div>
 
-              {!isExerciseStarted ? (
-                <div className="text-center py-12">
-                  <h2 className="text-xl font-semibold text-black dark:text-white mb-6">
-                    Ready to start {currentExercise.name}?
-                  </h2>
-                  <button
-                    onClick={() => setIsExerciseStarted(true)}
-                    className="flex items-center gap-2 px-8 py-4 bg-blue-600 dark:bg-blue-500 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 mx-auto transform hover:scale-105 transition-all duration-200"
-                  >
-                    <Play className="h-5 w-5" />
-                    Start Exercise
-                  </button>
+      {/* Setup */}
+      {phase === 'setup' && (
+        <div className="grid animate-fade-up grid-cols-1 gap-6 lg:grid-cols-5">
+          <section className="card overflow-hidden lg:col-span-3">
+            <div className="grid place-items-center bg-surface-2 py-6">
+              <PoseFigure exercise={exercise.id} className="h-56 w-56" />
+            </div>
+            <div className="p-6">
+              <h2 className="text-lg font-semibold">Form cues</h2>
+              <ol className="mt-3 space-y-2">
+                {exercise.cues.map((c, i) => (
+                  <li key={c} className="flex gap-3 text-sm">
+                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-accent/15 font-display text-xs font-bold text-accent-text">{i + 1}</span>
+                    <span className="pt-0.5">{c}</span>
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-5 flex gap-3 rounded-xl bg-surface-2 p-4 text-sm">
+                <Camera className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+                <p><span className="font-semibold">Camera: </span><span className="text-muted">{exercise.camera}</span></p>
+              </div>
+            </div>
+          </section>
+
+          <section className="card flex flex-col p-6 lg:col-span-2">
+            <h2 className="text-lg font-semibold">{challengeId ? 'Challenge target' : 'Set your target'}</h2>
+            {challengeId ? (
+              <p className="mt-2 text-sm text-muted">
+                Reach <span className="font-semibold text-ink">{target} {unitLabel(exercise, target)}</span> in one set to complete the challenge and earn the{' '}
+                <span className="font-semibold text-ink">+{exercise.completionBonus}</span> bonus.
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 text-sm text-muted">The set ends and saves automatically when you hit it. You can also finish early.</p>
+                <div className="mt-4 grid grid-cols-4 gap-2">
+                  {exercise.targets.map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => setTarget(t)}
+                      className={`rounded-xl border py-3 font-display text-lg font-bold transition ${target === t ? 'border-accent-text bg-accent/15' : 'border-line hover:bg-surface-2'}`}
+                      aria-pressed={target === t}
+                    >
+                      {t}
+                      <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">{unit}</span>
+                    </button>
+                  ))}
                 </div>
+                <label htmlFor="custom-target" className="label mt-4">Custom</label>
+                <input
+                  id="custom-target"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={exercise.unit === 'seconds' ? 600 : 200}
+                  className="input"
+                  value={target}
+                  onChange={(e) => setTarget(Math.max(1, Math.min(exercise.unit === 'seconds' ? 600 : 200, Number(e.target.value) || 1)))}
+                />
+              </>
+            )}
+
+            <div className="mt-5 rounded-xl border border-line p-4 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted">Up to</span>
+                <span className="font-semibold">
+                  {estimatePoints(exercise, target, 100) + (challengeId ? exercise.completionBonus : 0)} pts
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted">{exercise.pointsPerRep} per {exercise.unit === 'seconds' ? 'second' : 'rep'}, scaled by your form score.</p>
+            </div>
+
+            {problem && (
+              <div role="alert" className="mt-5 flex gap-3 rounded-xl border border-coral/30 bg-coral/10 p-4 text-sm">
+                <CameraOff className="mt-0.5 h-5 w-5 shrink-0 text-coral" />
+                <div>
+                  <p className="font-semibold">{CAMERA_ERRORS[problem].title}</p>
+                  <p className="mt-1 text-muted">{CAMERA_ERRORS[problem].body}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-auto pt-6">
+              <button onClick={start} className="btn-primary btn-lg w-full">
+                <Camera className="h-5 w-5" /> {problem ? 'Try again' : 'Start camera'}
+              </button>
+              <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted" aria-live="polite">
+                {modelState === 'ready' && <><CheckCircle2 className="h-3.5 w-3.5 text-accent-text" /> AI model ready</>}
+                {modelState === 'loading' && <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading AI model…</>}
+                {modelState === 'error' && <><Info className="h-3.5 w-3.5 text-coral" /> Model didn't load. Starting will retry.</>}
+              </p>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Live stage: kept mounted during a session so the video element exists */}
+      <div className={inSession ? 'grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]' : 'hidden'}>
+        <div
+          className="dark relative mx-auto w-full overflow-hidden rounded-3xl border border-line bg-black shadow-lift"
+          style={{ aspectRatio: aspect, maxWidth: `calc(72vh * ${aspect})` }}
+        >
+          <video ref={videoRef} className="absolute inset-0 h-full w-full -scale-x-100 object-contain" playsInline muted />
+          <canvas ref={canvasRef} className="absolute inset-0 h-full w-full -scale-x-100" />
+
+          {/* Status */}
+          <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 font-medium text-white backdrop-blur">
+              {phase === 'starting' ? (
+                <><Spinner className="h-3.5 w-3.5" /> {modelState === 'ready' ? 'Starting camera…' : 'Loading AI model…'}</>
+              ) : hud.visible ? (
+                <><span className="h-2 w-2 rounded-full bg-accent" /> Tracking</>
               ) : (
-                <div className="relative max-w-4xl mx-auto">
-                  <video
-                    ref={videoRef}
-                    className="hidden"
-                    autoPlay
-                    playsInline
-                    width="640"
-                    height="480"
-                  />
-                  <canvas
-                    ref={canvasRef}
-                    className="w-full rounded-2xl shadow-xl border dark:border-gray-700"
-                    width="640"
-                    height="480"
-                  />
-                  
-                  {/* Exercise Info Overlay */}
-                  <div className="absolute top-4 left-4 bg-white/95 dark:bg-gray-800/95 backdrop-blur-sm p-6 rounded-xl shadow-lg max-w-sm border dark:border-gray-700">
-                    <div className="flex items-center justify-between mb-6">
-                      <h2 className="text-2xl font-bold text-black dark:text-white">{currentExercise.name}</h2>
-                      <button
-                        onClick={() => {
-                          if (videoRef.current?.srcObject) {
-                            const tracks = videoRef.current.srcObject.getTracks();
-                            tracks.forEach(track => track.stop());
-                          }
-                          setIsExerciseStarted(false);
-                        }}
-                        className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
-                      >
-                        <X className="h-6 w-6 text-gray-500 dark:text-gray-400" />
-                      </button>
-                    </div>
-                    
-                    <div className="space-y-6">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="bg-gray-100 dark:bg-gray-700 p-4 rounded-lg">
-                          <span className="text-sm text-gray-600 dark:text-gray-400">Reps</span>
-                          <p className="text-3xl font-bold text-blue-600 dark:text-blue-400">{exerciseStats.count}</p>
-                        </div>
-                        <div className="bg-gray-100 dark:bg-gray-700 p-4 rounded-lg">
-                          <span className="text-sm text-gray-600 dark:text-gray-400">Score</span>
-                          <p className="text-3xl font-bold text-purple-600 dark:text-purple-400">{exerciseStats.score}</p>
-                        </div>
-                      </div>
-                      
-                      <div>
-                        <div className="flex justify-between mb-2">
-                          <span className="text-sm text-gray-600 dark:text-gray-400">Accuracy</span>
-                          <span className="text-sm font-medium text-black dark:text-white">{exerciseStats.accuracy}%</span>
-                        </div>
-                        <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 transition-all duration-300"
-                            style={{ width: `${exerciseStats.accuracy}%` }}
-                          />
-                        </div>
-                      </div>
-                      
-                      {exerciseStats.feedback && (
-                        <div className={`p-4 rounded-lg ${
-                          exerciseStats.feedback.includes('Good')
-                            ? 'bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-400'
-                            : 'bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-400'
-                        }`}>
-                          {exerciseStats.feedback}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <ExerciseInstructions exercise={currentExercise} />
-                </div>
+                <><span className="h-2 w-2 animate-pulse rounded-full bg-coral" /> Step into view</>
               )}
+            </span>
+            <span className="tabular rounded-full bg-black/60 px-3 py-1.5 font-medium text-white backdrop-blur">{formatTime(elapsed)}</span>
+          </div>
+
+          {/* Countdown */}
+          {phase === 'countdown' && (
+            <div className="absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[2px]">
+              <div className="text-center text-white">
+                <p key={countdown} className="animate-pop font-display text-8xl font-bold text-accent">{countdown || 'Go'}</p>
+                <p className="mt-2 text-sm text-white/80">{hud.visible ? 'Looking good. Get ready!' : 'Step back so your whole body is in view'}</p>
+              </div>
+            </div>
+          )}
+
+          {/* Live feedback */}
+          {phase === 'active' && (
+            <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3">
+              <div className="rounded-2xl bg-black/65 px-4 py-3 text-white backdrop-blur">
+                <p className="text-[10px] uppercase tracking-widest text-white/60">{exercise.unit === 'seconds' ? 'Seconds' : 'Reps'}</p>
+                <p key={flash} className="tabular animate-pop font-display text-5xl font-bold leading-none text-accent">
+                  {hud.value}<span className="text-xl text-white/50">/{target}</span>
+                </p>
+              </div>
+              <p className="max-w-[60%] rounded-2xl bg-black/65 px-4 py-3 text-right text-sm font-medium text-white backdrop-blur" aria-live="polite">
+                {hud.feedback}
+              </p>
+            </div>
+          )}
+
+          {phase === 'saving' && (
+            <div className="absolute inset-0 grid place-items-center bg-black/60 text-white backdrop-blur-sm">
+              <p className="flex items-center gap-2 font-medium"><Spinner className="h-5 w-5" /> Saving your set…</p>
             </div>
           )}
         </div>
+
+        {/* Side panel */}
+        <aside className="card flex flex-col gap-5 p-5">
+          <div>
+            <div className="mb-2 flex justify-between text-sm">
+              <span className="text-muted">Progress</span>
+              <span className="tabular font-semibold">{hud.value} / {target} {unit}</span>
+            </div>
+            <ProgressBar value={progress} className="h-2.5" />
+          </div>
+          <div>
+            <div className="mb-2 flex justify-between text-sm">
+              <span className="text-muted">Form score</span>
+              <span className="tabular font-semibold">{hud.accuracy ? `${hud.accuracy}%` : '–'}</span>
+            </div>
+            <ProgressBar value={hud.accuracy} className="h-2.5" tone={hud.accuracy && hud.accuracy < 65 ? 'bg-coral' : 'bg-accent'} />
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-center">
+            <div className="rounded-xl bg-surface-2 p-3">
+              <p className="text-xs text-muted">Points so far</p>
+              <p className="tabular font-display text-xl font-bold">{estimatePoints(exercise, hud.value, hud.accuracy)}</p>
+            </div>
+            <div className="rounded-xl bg-surface-2 p-3">
+              <p className="text-xs text-muted">{exercise.id === 'plank' ? 'Body line' : 'Joint angle'}</p>
+              <p className="tabular font-display text-xl font-bold">{hud.angle !== null ? `${hud.angle}°` : '–'}</p>
+            </div>
+          </div>
+          <ul className="space-y-1.5 text-xs text-muted">
+            {exercise.cues.map((c) => <li key={c}>• {c}</li>)}
+          </ul>
+          <div className="mt-auto grid gap-2">
+            <button onClick={finish} className="btn-primary" disabled={phase !== 'active'}>
+              <Square className="h-4 w-4" /> Finish & save
+            </button>
+            <button onClick={discard} className="btn-ghost" disabled={phase === 'saving'}>
+              <X className="h-4 w-4" /> Discard set
+            </button>
+          </div>
+        </aside>
       </div>
-      {/* Only show completion overlay if this is a challenge */}
-      {challengeId && challengeCompleted && <CompletionOverlay />}
-    </div>
+
+      {/* Result */}
+      <Modal open={phase === 'done' && !!result} onClose={() => setPhase('setup')} labelledBy="result-title" size="max-w-md">
+        {result && (
+          <div className="text-center">
+            {result.empty ? (
+              <>
+                <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-surface-2"><Info className="h-7 w-7 text-muted" /></span>
+                <h2 id="result-title" className="mt-4 text-2xl font-bold">No {exercise.unit === 'seconds' ? 'hold' : 'reps'} counted</h2>
+                <p className="mt-2 text-sm text-muted">
+                  Make sure your whole body is in view and follow the cues. {exercise.camera}
+                </p>
+              </>
+            ) : (
+              <>
+                <span className="relative mx-auto grid h-16 w-16 place-items-center">
+                  <span className="absolute inset-0 animate-pulse-ring rounded-full bg-accent/40" aria-hidden />
+                  <span className="relative grid h-16 w-16 animate-pop place-items-center rounded-full bg-accent text-accent-ink">
+                    <Trophy className="h-8 w-8" />
+                  </span>
+                </span>
+                <h2 id="result-title" className="mt-4 text-2xl font-bold">
+                  {result.completedChallenge ? 'Challenge complete!' : result.value >= result.target ? 'Target smashed!' : 'Set finished'}
+                </h2>
+                <div className="mt-5 grid grid-cols-3 gap-2">
+                  <div className="rounded-xl bg-surface-2 p-3">
+                    <p className="tabular font-display text-2xl font-bold">{result.value}</p>
+                    <p className="text-xs text-muted">{unitLabel(exercise, result.value)}</p>
+                  </div>
+                  <div className="rounded-xl bg-surface-2 p-3">
+                    <p className="tabular font-display text-2xl font-bold">{result.accuracy}%</p>
+                    <p className="text-xs text-muted">form</p>
+                  </div>
+                  <div className="rounded-xl bg-surface-2 p-3">
+                    <p className="tabular font-display text-2xl font-bold">{formatTime(result.seconds)}</p>
+                    <p className="text-xs text-muted">time</p>
+                  </div>
+                </div>
+                {result.saved ? (
+                  <p className="mt-5 rounded-xl bg-accent/15 px-4 py-3 text-sm font-semibold text-accent-text">
+                    +{result.points} points saved{result.bonus ? `, including the +${result.bonus} challenge bonus` : ''}
+                  </p>
+                ) : (
+                  <div role="alert" className="mt-5 rounded-xl bg-coral/10 px-4 py-3 text-sm">
+                    <p className="font-semibold">Couldn't save this set</p>
+                    <p className="text-muted">{result.error}</p>
+                    <button
+                      className="btn-secondary mt-3"
+                      onClick={() => { setPhase('saving'); save(result); }}
+                    >
+                      Try saving again
+                    </button>
+                  </div>
+                )}
+                {result.missedChallenge && result.saved && (
+                  <p className="mt-3 text-sm text-muted">
+                    Saved as a regular set. Reach {result.target} in one set to complete the challenge.
+                  </p>
+                )}
+              </>
+            )}
+            <div className="mt-6 grid gap-2">
+              {!result.completedChallenge && (
+                <button className="btn-primary btn-lg" onClick={start}>
+                  <RotateCcw className="h-4 w-4" /> {result.empty ? 'Try again' : 'Another set'}
+                </button>
+              )}
+              {challengeId ? (
+                <Link to="/challenges" className={result.completedChallenge ? 'btn-primary btn-lg' : 'btn-secondary'}>
+                  <Trophy className="h-4 w-4" /> Back to challenges
+                </Link>
+              ) : (
+                <Link to="/home" className="btn-secondary">
+                  <LayoutDashboard className="h-4 w-4" /> Dashboard
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+    </main>
   );
 }
-
-export default ExerciseDetection;
