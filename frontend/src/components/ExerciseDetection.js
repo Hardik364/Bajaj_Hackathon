@@ -10,6 +10,7 @@ import { EXERCISES, getExercise, unitLabel, estimatePoints } from '../lib/exerci
 import { createCounter, updateCounter, counterValue, sessionAccuracy } from '../lib/poseLogic';
 import PoseFigure from './PoseFigure';
 import { Modal, Spinner, ProgressBar } from './ui';
+import { Confetti, ProgressRing, CountUp } from './fx';
 
 // ---------------------------------------------------------------------------
 // Pose model: loaded once per visit and shared. TensorFlow is imported on
@@ -40,7 +41,7 @@ const BONES = [
   ['left_knee', 'left_ankle'], ['right_hip', 'right_knee'], ['right_knee', 'right_ankle'],
 ];
 
-function drawSkeleton(ctx, keypoints, good) {
+function drawSkeleton(ctx, keypoints, good, colour = '#bef264') {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
   const pts = {};
@@ -48,7 +49,7 @@ function drawSkeleton(ctx, keypoints, good) {
   const scale = width / 640;
   ctx.lineCap = 'round';
   ctx.lineWidth = 5 * scale;
-  ctx.strokeStyle = good ? 'rgba(190, 242, 100, 0.95)' : 'rgba(255, 255, 255, 0.85)';
+  ctx.strokeStyle = good ? colour : 'rgba(255, 255, 255, 0.85)';
   BONES.forEach(([a, b]) => {
     if (!pts[a] || !pts[b]) return;
     ctx.beginPath();
@@ -63,7 +64,7 @@ function drawSkeleton(ctx, keypoints, good) {
     ctx.fillStyle = '#0a0c0a';
     ctx.fill();
     ctx.lineWidth = 3 * scale;
-    ctx.strokeStyle = good ? '#bef264' : '#ffffff';
+    ctx.strokeStyle = good ? colour : '#ffffff';
     ctx.stroke();
   });
   ctx.lineWidth = 5 * scale;
@@ -108,19 +109,33 @@ function ExercisePicker({ onPick }) {
           <button
             key={ex.id}
             onClick={() => onPick(ex.id)}
-            className="card group flex items-center gap-5 p-5 text-left transition hover:-translate-y-0.5 hover:border-accent-text/40 hover:shadow-lift"
+            className="card group overflow-hidden text-left transition duration-300 hover:-translate-y-1 hover:shadow-lift"
           >
-            <span className="grid h-28 w-28 shrink-0 place-items-center rounded-2xl bg-surface-2">
-              <PoseFigure exercise={ex.id} className="h-24 w-24" duration={2.2 + i * 0.2} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xl font-semibold">{ex.name}</span>
-              <span className="block text-sm text-muted">{ex.short}</span>
-              <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent-text">
-                {ex.pointsPerRep} pts per {ex.unit === 'seconds' ? 'second' : 'rep'}
+            <span className={`relative flex items-center gap-5 overflow-hidden bg-gradient-to-br p-5 ${ex.theme.wash}`}>
+              <span className="grid-bg absolute inset-0 opacity-30" aria-hidden />
+              <span className="relative grid h-28 w-28 shrink-0 place-items-center rounded-2xl bg-surface/70 shadow-card backdrop-blur">
+                <PoseFigure exercise={ex.id} className="h-24 w-24 transition duration-500 group-hover:scale-110" duration={2.2 + i * 0.2} jointClass={ex.theme.joint} />
+              </span>
+              <span className="relative min-w-0 flex-1">
+                <span className="block text-xl font-semibold sm:text-2xl">{ex.name}</span>
+                <span className="block text-sm text-muted">{ex.short}</span>
+                <span className="mt-3 flex flex-wrap gap-1.5">
+                  {ex.muscles.map((m) => <span key={m} className="chip bg-surface/70">{m}</span>)}
+                </span>
               </span>
             </span>
-            <Play className="h-5 w-5 shrink-0 text-muted transition group-hover:translate-x-0.5 group-hover:text-ink" />
+            <span className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-sm">
+              <span className={`font-semibold ${ex.theme.text}`}>{ex.pointsPerRep} pts per {ex.unit === 'seconds' ? 'second' : 'rep'}</span>
+              <span className="hidden items-center gap-1.5 text-xs text-muted sm:flex">
+                Difficulty
+                {[1, 2, 3].map((d) => (
+                  <span key={d} className={`h-1.5 w-4 rounded-full ${d <= ex.difficulty ? ex.theme.solid.split(' ')[0] : 'bg-surface-2'}`} />
+                ))}
+              </span>
+              <span className="flex items-center gap-1 font-semibold">
+                Start <Play className="h-4 w-4 transition group-hover:translate-x-0.5" />
+              </span>
+            </span>
           </button>
         ))}
       </div>
@@ -167,10 +182,12 @@ export default function ExerciseDetection() {
   const finishingRef = useRef(false);
   const soundRef = useRef(sound);
   const targetRef = useRef(target);
+  const exerciseIdRef = useRef(exerciseId);
 
   phaseRef.current = phase;
   soundRef.current = sound;
   targetRef.current = target;
+  exerciseIdRef.current = exerciseId;
 
   // A new visit (e.g. "Quick start" from the dashboard or a challenge) resets the screen.
   useEffect(() => {
@@ -299,7 +316,7 @@ export default function ExerciseDetection() {
           const visible = keypoints.filter((k) => (k.score ?? 0) > 0.3).length >= 10;
           setHud((h) => (h.visible === visible ? h : { ...h, visible }));
         }
-        drawSkeleton(canvas.getContext('2d'), keypoints, res?.visible);
+        drawSkeleton(canvas.getContext('2d'), keypoints, res?.visible, getExercise(exerciseIdRef.current)?.theme.hex);
       } catch {
         // a dropped frame is fine; keep going
       }
@@ -438,15 +455,19 @@ export default function ExerciseDetection() {
       {phase === 'setup' && (
         <div className="grid animate-fade-up grid-cols-1 gap-6 lg:grid-cols-5">
           <section className="card overflow-hidden lg:col-span-3">
-            <div className="grid place-items-center bg-surface-2 py-6">
-              <PoseFigure exercise={exercise.id} className="h-56 w-56" />
+            <div className={`relative grid place-items-center overflow-hidden bg-gradient-to-br py-8 ${exercise.theme.wash}`}>
+              <div className="grid-bg absolute inset-0 opacity-40" aria-hidden />
+              <PoseFigure exercise={exercise.id} className="relative h-56 w-56" jointClass={exercise.theme.joint} />
+              <div className="absolute bottom-3 left-3 flex flex-wrap gap-1.5">
+                {exercise.muscles.map((m) => <span key={m} className="chip bg-surface/80 backdrop-blur">{m}</span>)}
+              </div>
             </div>
             <div className="p-6">
               <h2 className="text-lg font-semibold">Form cues</h2>
               <ol className="mt-3 space-y-2">
                 {exercise.cues.map((c, i) => (
                   <li key={c} className="flex gap-3 text-sm">
-                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-accent/15 font-display text-xs font-bold text-accent-text">{i + 1}</span>
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full font-display text-xs font-bold ${exercise.theme.soft} ${exercise.theme.text}`}>{i + 1}</span>
                     <span className="pt-0.5">{c}</span>
                   </li>
                 ))}
@@ -473,11 +494,11 @@ export default function ExerciseDetection() {
                     <button
                       key={t}
                       onClick={() => setTarget(t)}
-                      className={`rounded-xl border py-3 font-display text-lg font-bold transition ${target === t ? 'border-accent-text bg-accent/15' : 'border-line hover:bg-surface-2'}`}
+                      className={`rounded-xl border py-3 font-display text-lg font-bold transition ${target === t ? `border-transparent shadow-card ${exercise.theme.solid}` : 'border-line hover:bg-surface-2'}`}
                       aria-pressed={target === t}
                     >
                       {t}
-                      <span className="block text-[10px] font-medium uppercase tracking-wider text-muted">{unit}</span>
+                      <span className="block text-[10px] font-medium uppercase tracking-wider opacity-70">{unit}</span>
                     </button>
                   ))}
                 </div>
@@ -544,7 +565,7 @@ export default function ExerciseDetection() {
               {phase === 'starting' ? (
                 <><Spinner className="h-3.5 w-3.5" /> {modelState === 'ready' ? 'Starting camera…' : 'Loading AI model…'}</>
               ) : hud.visible ? (
-                <><span className="h-2 w-2 rounded-full bg-accent" /> Tracking</>
+                <><span className="h-2 w-2 rounded-full" style={{ backgroundColor: exercise.theme.hex }} /> Tracking</>
               ) : (
                 <><span className="h-2 w-2 animate-pulse rounded-full bg-coral" /> Step into view</>
               )}
@@ -556,7 +577,7 @@ export default function ExerciseDetection() {
           {phase === 'countdown' && (
             <div className="absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[2px]">
               <div className="text-center text-white">
-                <p key={countdown} className="animate-pop font-display text-8xl font-bold text-accent">{countdown || 'Go'}</p>
+                <p key={countdown} className={`animate-pop font-display text-8xl font-bold ${exercise.theme.text}`}>{countdown || 'Go'}</p>
                 <p className="mt-2 text-sm text-white/80">{hud.visible ? 'Looking good. Get ready!' : 'Step back so your whole body is in view'}</p>
               </div>
             </div>
@@ -565,11 +586,14 @@ export default function ExerciseDetection() {
           {/* Live feedback */}
           {phase === 'active' && (
             <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3">
-              <div className="rounded-2xl bg-black/65 px-4 py-3 text-white backdrop-blur">
-                <p className="text-[10px] uppercase tracking-widest text-white/60">{exercise.unit === 'seconds' ? 'Seconds' : 'Reps'}</p>
-                <p key={flash} className="tabular animate-pop font-display text-5xl font-bold leading-none text-accent">
-                  {hud.value}<span className="text-xl text-white/50">/{target}</span>
-                </p>
+              <div className="flex items-center gap-3 rounded-2xl bg-black/65 p-2.5 pr-4 text-white backdrop-blur">
+                <ProgressRing value={progress} size={84} stroke={8} colors={exercise.theme.ring} track="stroke-white/15" label="Progress toward target">
+                  <p key={flash} className="tabular animate-pop font-display text-3xl font-bold leading-none">{hud.value}</p>
+                </ProgressRing>
+                <div>
+                  <p className="text-[10px] uppercase tracking-widest text-white/60">{exercise.unit === 'seconds' ? 'Seconds' : 'Reps'}</p>
+                  <p className="font-display text-lg font-bold">of {target}</p>
+                </div>
               </div>
               <p className="max-w-[60%] rounded-2xl bg-black/65 px-4 py-3 text-right text-sm font-medium text-white backdrop-blur" aria-live="polite">
                 {hud.feedback}
@@ -591,7 +615,7 @@ export default function ExerciseDetection() {
               <span className="text-muted">Progress</span>
               <span className="tabular font-semibold">{hud.value} / {target} {unit}</span>
             </div>
-            <ProgressBar value={progress} className="h-2.5" />
+            <ProgressBar value={progress} className="h-2.5" tone={exercise.theme.solid.split(' ')[0]} />
           </div>
           <div>
             <div className="mb-2 flex justify-between text-sm">
@@ -628,6 +652,7 @@ export default function ExerciseDetection() {
       <Modal open={phase === 'done' && !!result} onClose={() => setPhase('setup')} labelledBy="result-title" size="max-w-md">
         {result && (
           <div className="text-center">
+            {result.saved && (result.completedChallenge || result.value >= result.target) && <Confetti />}
             {result.empty ? (
               <>
                 <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-surface-2"><Info className="h-7 w-7 text-muted" /></span>
@@ -639,8 +664,8 @@ export default function ExerciseDetection() {
             ) : (
               <>
                 <span className="relative mx-auto grid h-16 w-16 place-items-center">
-                  <span className="absolute inset-0 animate-pulse-ring rounded-full bg-accent/40" aria-hidden />
-                  <span className="relative grid h-16 w-16 animate-pop place-items-center rounded-full bg-accent text-accent-ink">
+                  <span className="absolute inset-0 animate-pulse-ring rounded-full" style={{ backgroundColor: `${exercise.theme.hex}66` }} aria-hidden />
+                  <span className={`relative grid h-16 w-16 animate-pop place-items-center rounded-full bg-gradient-to-br shadow-lift ${exercise.theme.gradient} ${exercise.theme.solid.split(' ')[1]}`}>
                     <Trophy className="h-8 w-8" />
                   </span>
                 </span>
@@ -663,7 +688,7 @@ export default function ExerciseDetection() {
                 </div>
                 {result.saved ? (
                   <p className="mt-5 rounded-xl bg-accent/15 px-4 py-3 text-sm font-semibold text-accent-text">
-                    +{result.points} points saved{result.bonus ? `, including the +${result.bonus} challenge bonus` : ''}
+                    +<CountUp value={result.points} /> points saved{result.bonus ? `, including the +${result.bonus} challenge bonus` : ''}
                   </p>
                 ) : (
                   <div role="alert" className="mt-5 rounded-xl bg-coral/10 px-4 py-3 text-sm">

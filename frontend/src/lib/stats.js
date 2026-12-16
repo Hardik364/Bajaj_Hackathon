@@ -39,6 +39,24 @@ export function summarize(history, now = new Date()) {
     });
   }
 
+  // Longest run of consecutive training days ever.
+  const sortedDays = [...new Set(list.map((e) => {
+    const d = new Date(e.completedAt);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }))].sort((a, b) => a - b);
+  let bestStreak = 0;
+  let run = 0;
+  sortedDays.forEach((t, i) => {
+    const prev = sortedDays[i - 1];
+    // 20-28h apart counts as consecutive days (DST-safe)
+    run = i > 0 && t - prev <= 28 * 3600 * 1000 ? run + 1 : 1;
+    bestStreak = Math.max(bestStreak, run);
+  });
+
+  const bestAccuracy = list.reduce((m, e) => Math.max(m, e.accuracy || 0), 0);
+  const todayKey = dayKey(now);
+  const todayPoints = list.filter((e) => dayKey(e.completedAt) === todayKey).reduce((sum, e) => sum + (e.points || 0), 0);
+
   const byExercise = {};
   for (const e of list) {
     const b = (byExercise[e.exerciseType] ||= { sets: 0, reps: 0, best: 0, points: 0 });
@@ -48,7 +66,37 @@ export function summarize(history, now = new Date()) {
     b.points += e.points || 0;
   }
 
-  return { totalPoints, sets: list.length, reps, plankSeconds, avgAccuracy, challengesCompleted, activeDays: days.size, streak, week, byExercise };
+  return {
+    totalPoints, sets: list.length, reps, plankSeconds, avgAccuracy, challengesCompleted,
+    activeDays: days.size, streak, bestStreak, bestAccuracy, todayPoints, week, byExercise,
+  };
+}
+
+// Calendar heatmap: `weeks` columns (Mon-Sun rows) ending with the current week.
+export function heatmap(history, weeks = 16, now = new Date()) {
+  const points = {};
+  for (const e of Array.isArray(history) ? history : []) {
+    const k = dayKey(e.completedAt);
+    points[k] = (points[k] || 0) + (e.points || 0);
+  }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const mondayOffset = (today.getDay() + 6) % 7; // 0 = Monday
+  const start = new Date(today);
+  start.setDate(today.getDate() - mondayOffset - (weeks - 1) * 7);
+
+  const columns = [];
+  for (let w = 0; w < weeks; w += 1) {
+    const days = [];
+    for (let d = 0; d < 7; d += 1) {
+      const date = new Date(start);
+      date.setDate(start.getDate() + w * 7 + d);
+      const future = date > today;
+      const p = points[dayKey(date)] || 0;
+      days.push({ date, points: p, future, level: future ? -1 : p === 0 ? 0 : p < 60 ? 1 : p < 150 ? 2 : p < 300 ? 3 : 4 });
+    }
+    columns.push({ days, month: days[0].date.getDate() <= 7 ? days[0].date.toLocaleDateString(undefined, { month: 'short' }) : '' });
+  }
+  return columns;
 }
 
 export const relativeDay = (date, now = new Date()) => {

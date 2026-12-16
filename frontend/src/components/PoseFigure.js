@@ -33,7 +33,7 @@ function Anim({ attr, a, b, dur, still }) {
   return <animate attributeName={attr} values={`${a};${b};${a}`} dur={dur} repeatCount="indefinite" {...SPLINE} />;
 }
 
-export default function PoseFigure({ exercise = 'squat', className = 'h-40 w-40', duration = 2.4, showFloor = true, joints = true, still = false }) {
+export default function PoseFigure({ exercise = 'squat', className = 'h-40 w-40', duration = 2.4, showFloor = true, joints = true, still = false, jointClass = 'fill-accent' }) {
   const reduced = usePrefersReducedMotion() || still;
   const pose = POSES[exercise] || POSES.squat;
   const { a, b } = pose;
@@ -58,7 +58,7 @@ export default function PoseFigure({ exercise = 'squat', className = 'h-40 w-40'
       </circle>
       {joints &&
         ['el', 'hip', 'kn', 'kn2'].filter((j) => a[j]).map((j) => (
-          <circle key={j} cx={a[j][0]} cy={a[j][1]} r="6.5" className="fill-accent stroke-ink" strokeWidth="3">
+          <circle key={j} cx={a[j][0]} cy={a[j][1]} r="6.5" className={`${jointClass} stroke-ink`} strokeWidth="3">
             <Anim attr="cx" a={a[j][0]} b={b[j][0]} dur={dur} still={reduced} />
             <Anim attr="cy" a={a[j][1]} b={b[j][1]} dur={dur} still={reduced} />
           </circle>

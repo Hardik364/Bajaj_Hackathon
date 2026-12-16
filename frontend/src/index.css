@@ -15,7 +15,7 @@
     --accent-ink: 20 32 4;
     --accent-text: 63 98 18;
     --coral: 234 88 56;
-    --sky: 14 116 144;
+    --info: 14 116 144;
     color-scheme: light;
   }
 
@@ -30,7 +30,7 @@
     --accent-ink: 20 32 4;
     --accent-text: 190 242 100;
     --coral: 255 122 92;
-    --sky: 103 199 230;
+    --info: 103 199 230;
     color-scheme: dark;
   }
 
@@ -71,9 +71,6 @@
     @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
       transition duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
-  .btn-lg {
-    @apply px-6 py-3.5 text-base;
-  }
   .btn-primary {
     @apply btn bg-accent text-accent-ink hover:brightness-95 hover:shadow-glow;
   }
@@ -88,6 +85,10 @@
   }
   .btn-danger {
     @apply btn text-coral hover:bg-coral/10;
+  }
+  /* after the variants so it wins over their padding and font size */
+  .btn-lg {
+    @apply px-5 py-3 text-[15px];
   }
 
   .label {
@@ -125,6 +126,12 @@
 }
 
 @layer utilities {
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+  }
+  .glass {
+    @apply border border-white/10 bg-white/[0.06] backdrop-blur-xl;
+  }
   .tabular {
     font-variant-numeric: tabular-nums;
   }

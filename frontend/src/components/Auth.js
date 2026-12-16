@@ -7,7 +7,8 @@ import {
   sendPasswordResetEmail,
   updateProfile,
 } from 'firebase/auth';
-import { Eye, EyeOff, ShieldCheck, Zap, Trophy, ArrowLeft, Mail } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck, Zap, Trophy, ArrowLeft, Mail, Target, Flame } from 'lucide-react';
+import { Aurora, FloatChip } from './fx';
 import { auth } from '../firebase';
 import { api } from '../lib/api';
 import { Spinner, Logo, Wordmark } from './ui';
@@ -93,9 +94,9 @@ export default function Auth() {
   return (
     <main className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
       {/* Brand panel */}
-      <aside className="relative hidden overflow-hidden bg-[#0a0c0a] p-12 text-[#eff2ea] lg:flex lg:flex-col lg:justify-between">
-        <div className="grid-bg absolute inset-0 opacity-[0.15]" aria-hidden />
-        <div className="absolute -right-24 top-1/3 h-80 w-80 rounded-full bg-[#bef264]/20 blur-3xl" aria-hidden />
+      <aside className="relative isolate hidden overflow-hidden bg-[#0a0c0a] p-12 text-[#eff2ea] lg:flex lg:flex-col lg:justify-between">
+        <Aurora className="-z-10" tones={['bg-lime-400/25', 'bg-sky-500/20', 'bg-violet-500/25']} />
+        <div className="grid-bg absolute inset-0 -z-10 opacity-[0.15]" aria-hidden />
         <Link to="/" className="relative flex items-center gap-2 self-start rounded-lg" aria-label="FlexItOut home">
           <span className="dark"><Logo className="h-8 w-8" /></span>
           <span className="font-display text-lg font-bold">FlexIt<span className="text-[#bef264]">Out</span></span>
@@ -104,8 +105,12 @@ export default function Auth() {
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#bef264]">Your AI training partner</p>
           <h2 className="mt-4 max-w-md text-4xl font-bold leading-tight">Every rep counted. Every rep checked.</h2>
         </div>
-        <div className="dark relative mx-auto">
-          <PoseFigure exercise={isSignUp ? 'lunges' : 'squat'} className="h-64 w-64" />
+        <div className="dark relative mx-auto px-16">
+          <FloatChip icon={Zap} label="Clean rep" value="+10 pts" className="left-0 top-6" />
+          <FloatChip icon={Target} label="Form" value="96%" tone="text-sky-300" className="right-0 top-1/2" delay="-2s" />
+          <FloatChip icon={Flame} label="Streak" value="5 days" tone="text-orange-300" className="bottom-2 left-4" delay="-4s" />
+          <div className="absolute inset-10 rounded-full bg-lime-400/15 blur-2xl" aria-hidden />
+          <PoseFigure exercise={isSignUp ? 'lunges' : 'squat'} className="relative h-64 w-64" />
         </div>
         <ul className="relative space-y-3 text-sm text-[#c9cfc4]">
           <li className="flex items-center gap-3"><ShieldCheck className="h-5 w-5 text-[#bef264]" /> Video stays on your device; only your numbers are saved</li>

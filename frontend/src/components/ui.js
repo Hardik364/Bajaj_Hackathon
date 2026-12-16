@@ -49,25 +49,28 @@ export function PageHeader({ eyebrow, title, subtitle, action }) {
   );
 }
 
+const TILE_TONES = {
+  accent: { chip: 'from-lime-300 to-lime-500 text-lime-950', glow: 'bg-lime-400/25' },
+  coral: { chip: 'from-amber-300 to-orange-500 text-white', glow: 'bg-orange-400/25' },
+  info: { chip: 'from-sky-300 to-blue-500 text-white', glow: 'bg-sky-400/25' },
+  violet: { chip: 'from-violet-300 to-fuchsia-500 text-white', glow: 'bg-violet-400/25' },
+};
+
 export function StatTile({ label, value, hint, icon: Icon, tone = 'accent' }) {
-  const tones = {
-    accent: 'bg-accent/15 text-accent-text',
-    coral: 'bg-coral/10 text-coral',
-    sky: 'bg-sky/10 text-sky',
-    ink: 'bg-ink/5 text-ink',
-  };
+  const t = TILE_TONES[tone] || TILE_TONES.accent;
   return (
-    <div className="card p-5 transition hover:-translate-y-0.5 hover:shadow-lift">
-      <div className="flex items-center justify-between">
+    <div className="card group relative overflow-hidden p-5 transition hover:-translate-y-0.5 hover:shadow-lift">
+      <div className={`absolute -right-10 -top-10 h-32 w-32 rounded-full blur-2xl transition duration-500 group-hover:scale-125 ${t.glow}`} aria-hidden />
+      <div className="relative flex items-center justify-between">
         <p className="text-sm font-medium text-muted">{label}</p>
         {Icon && (
-          <span className={`grid h-9 w-9 place-items-center rounded-xl ${tones[tone]}`}>
+          <span className={`grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br shadow-card ${t.chip}`}>
             <Icon className="h-[18px] w-[18px]" aria-hidden />
           </span>
         )}
       </div>
-      <p className="tabular mt-3 font-display text-3xl font-bold">{value}</p>
-      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+      <p className="tabular relative mt-3 font-display text-3xl font-bold">{value}</p>
+      {hint && <p className="relative mt-1 text-xs text-muted">{hint}</p>}
     </div>
   );
 }
@@ -148,7 +151,7 @@ export function Modal({ open, onClose, title, children, labelledBy = 'modal-titl
   );
 }
 
-const AVATAR_TONES = ['bg-accent text-accent-ink', 'bg-coral text-white', 'bg-sky text-white', 'bg-ink text-bg'];
+const AVATAR_TONES = ['bg-accent text-accent-ink', 'bg-coral text-white', 'bg-info text-white', 'bg-ink text-bg'];
 
 export function Avatar({ name = '?', size = 'h-9 w-9 text-sm', className = '' }) {
   const initials = name

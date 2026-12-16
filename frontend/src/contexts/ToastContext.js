@@ -7,7 +7,7 @@ const ICONS = { success: CheckCircle2, error: AlertCircle, info: Info };
 const TONES = {
   success: 'text-accent-text',
   error: 'text-coral',
-  info: 'text-sky',
+  info: 'text-info',
 };
 
 export function ToastProvider({ children }) {
